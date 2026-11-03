@@ -276,6 +276,12 @@ paths:
             type: string
             pattern: '^\d{2}[DH]$'
           description: 'Look-back window, e.g. "03D" (last 3 days) or "12H" (last 12 hours)'
+        - name: location
+          in: query
+          required: true
+          schema:
+            type: string
+          description: 'Free-text location filter, e.g. "Barcelona" or "London, UK"; no format rules'
         - name: min_score
           in: query
           required: false
@@ -283,7 +289,11 @@ paths:
             type: number
             minimum: 0
             maximum: 1
-          description: Minimum agent score filter, e.g. 0.6
+          description: >-
+            Minimum agent score filter, e.g. 0.6. Defaults to the
+            server-configured MIN_RESUME_SCORE (0.5) when omitted. Fed to the
+            AI agent on fresh fetches (use_cache=false) and applied as a
+            filter on cache reads (use_cache=true).
         - name: use_cache
           in: query
           required: false
@@ -446,6 +456,8 @@ components:
         - job_offer_id
         - role_title
         - company
+        - location
+        - presence
         - published_date
         - description
         - employees
@@ -460,6 +472,11 @@ components:
           type: string
         company:
           type: string
+        location:
+          type: string
+        presence:
+          type: string
+          enum: [on-site, hybrid, remote, unknown]
         published_date:
           type: string
           format: date

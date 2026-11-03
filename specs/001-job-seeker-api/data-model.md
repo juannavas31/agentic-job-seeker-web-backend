@@ -1,6 +1,6 @@
 # Phase 1 — Data Model
 
-**Feature**: `001-job-seeker-api` | **Date**: 2026-11-02
+**Feature**: `001-job-seeker-api` | **Date**: 2026-11-02 | **Updated**: 2026-11-03
 
 Persistence is split between MongoDB (via Beanie documents) and the local file system (via `Local_File`). Collection names and field schemas follow `/speckit-prompts/plan.md`; reconciliation decisions are recorded in [research.md](./research.md) (D5, D6).
 
@@ -30,6 +30,8 @@ One document per job offer found for a user. The collection is per-user and self
 | `role_search_string` | string | required, indexed | search string used to find this job |
 | `role_title` | string | required | from the agent |
 | `company` | string | required | from the agent |
+| `location` | string | required, indexed | from the agent; part of the cache lookup key |
+| `presence` | string (enum) | one of `on-site`, `hybrid`, `remote`, `unknown` | from the agent |
 | `published_date` | string | `YYYY-MM-DD` (UTC, date only) | from the agent |
 | `description` | BinData | required | zip-compressed full job description (D12) |
 | `employees` | number | integer ≥ 0 | from the agent |
@@ -38,7 +40,7 @@ One document per job offer found for a user. The collection is per-user and self
 | `adapted_resume` | string (URL) | required | URL to directly download the adapted resume |
 | `time_stamp` | string | ISO-8601 UTC datetime | when the offer was found; indexed for cache cutoffs |
 
-Cache queries filter on `(user_email, role_search_string)` with `time_stamp >= get_time_stamp(time_range)` and apply `min_score` when provided (D12).
+Cache queries filter on `(user_email, role_search_string, location)` with `time_stamp >= get_time_stamp(time_range)` and apply `min_score` (defaulting to `MIN_RESUME_SCORE` when omitted) (D12).
 
 ## File-system layout
 
@@ -73,6 +75,8 @@ ErrorResponse:   { status: "FAILURE", detail: string }
   job_offer_id: string (UUID),
   role_title: string,
   company: string,
+  location: string,
+  presence: string,  # on-site | hybrid | remote | unknown
   published_date: string (YYYY-MM-DD),
   description: string (base64 of the zip-compressed description),
   employees: integer,
@@ -88,7 +92,8 @@ ErrorResponse:   { status: "FAILURE", detail: string }
 |---|---|---|---|
 | `role_search_string` | GET /job-offers | required, `^[A-Za-z][A-Za-z ]*$` | 400 |
 | `time_range` | GET /job-offers | required, `^\d{2}[DH]$` | 400 |
-| `min_score` | GET /job-offers | optional, float in `[0, 1]` | 400 |
+| `location` | GET /job-offers | required, free-text string (no format rules) | 400 |
+| `min_score` | GET /job-offers | optional, float in `[0, 1]`, defaults to `MIN_RESUME_SCORE` (0.5) | 400 |
 | `use_cache` | GET /job-offers | optional boolean (`true`/`false`), default `false` | 400 |
 | `job_offer_id` | GET /cover-letter, US7 | required (path/query), UUID format | 400 |
 | `user_prompt` | GET /cover-letter, US7 | optional string | — |

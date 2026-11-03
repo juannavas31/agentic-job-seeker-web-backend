@@ -1,6 +1,6 @@
 # Phase 1 — Quickstart and Validation
 
-**Feature**: `001-job-seeker-api` | **Date**: 2026-11-02
+**Feature**: `001-job-seeker-api` | **Date**: 2026-11-02 | **Updated**: 2026-11-03
 
 ## Prerequisites
 
@@ -32,6 +32,7 @@ Environment variables (see [research.md](./research.md) D3):
 | `LANGGRAPH_URL` | `http://localhost:2024` | agent server |
 | `LANGGRAPH_ASSISTANT_ID` | `job_seeker` | agent assistant/graph id |
 | `MAX_UPLOAD_SIZE_MB` | `10` | upload limit |
+| `MIN_RESUME_SCORE` | `0.5` | default `min_score` for `GET /job-offers` |
 
 ## Run
 
@@ -94,12 +95,13 @@ curl "$BASE/resumes/other@example.com" -H "Authorization: Bearer $TOKEN"  # → 
 ### US4 / US5 — Get qualified job offers (fresh from the AI agent / from cache)
 
 ```bash
-curl "$BASE/job-offers?role_search_string=software%20engineer&time_range=03D&min_score=0.6&use_cache=false" \
+curl "$BASE/job-offers?role_search_string=software%20engineer&location=Barcelona&time_range=03D&min_score=0.6&use_cache=false" \
   -H "Authorization: Bearer $TOKEN"           # → 200 {"status":"SUCCESS","job_offers":[...]} (agent fetch)
-curl "$BASE/job-offers?role_search_string=software%20engineer&time_range=03D&use_cache=true" \
+curl "$BASE/job-offers?role_search_string=software%20engineer&location=Barcelona&time_range=03D&use_cache=true" \
   -H "Authorization: Bearer $TOKEN"           # → 200 built from cached data, no agent call
-curl "$BASE/job-offers?time_range=03D" -H "Authorization: Bearer $TOKEN"   # → 400
-curl "$BASE/job-offers?role_search_string=dev&time_range=7days" -H "Authorization: Bearer $TOKEN"  # → 400
+curl "$BASE/job-offers?time_range=03D" -H "Authorization: Bearer $TOKEN"   # → 400 (missing role_search_string and location)
+curl "$BASE/job-offers?role_search_string=dev&location=Barcelona&time_range=7days" -H "Authorization: Bearer $TOKEN"  # → 400 (bad time_range)
+# omitting min_score → defaults to MIN_RESUME_SCORE (0.5)
 # with no prior upload → 404; agent down (use_cache=false) → 503
 ```
 

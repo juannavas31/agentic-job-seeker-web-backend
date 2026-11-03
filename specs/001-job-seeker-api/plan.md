@@ -1,12 +1,12 @@
 # Implementation Plan: Job Seeker Backend API
 
-**Branch**: `001-job-seeker-api` | **Date**: 2026-11-02 | **Spec**: [spec.md](./spec.md)
+**Branch**: `001-job-seeker-api` | **Date**: 2026-11-02 | **Updated**: 2026-11-03 (`location`/`presence` added to the `jobs` collection and job-offer responses, mandatory `location` query parameter on `GET /job-offers`, `min_score` defaulting to `MIN_RESUME_SCORE` and fed to the AI agent) | **Spec**: [spec.md](./spec.md)
 
 **Input**: Feature specification from `/specs/001-job-seeker-api/spec.md` and implementation notes from `/speckit-prompts/plan.md`
 
 ## Summary
 
-FastAPI backend exposing a versioned REST API (`/api/v1`) that lets Keycloak-authenticated users upload, replace, and download their resume (stored as PDF on the local file system, metadata in MongoDB via Beanie), fetch job offers qualified against their resume by an external LangGraph agent (persisting offers and per-user scores in MongoDB), and download agent-generated cover letters and adapted resumes. HTTP concerns stay in endpoint controllers; business logic lives in services; file-system and file-conversion concerns are encapsulated in the `Local_File` and `PDF_Conversor` helper classes.
+FastAPI backend exposing a versioned REST API (`/api/v1`) that lets Keycloak-authenticated users upload, replace, and download their resume (stored as PDF on the local file system, metadata in MongoDB via Beanie), fetch job offers qualified against their resume by an external LangGraph agent — filtered by a mandatory `location` query parameter and carrying `location` and `presence` (`on-site`/`hybrid`/`remote`/`unknown`) details, persisting offers and per-user scores in MongoDB — and download agent-generated cover letters and adapted resumes. HTTP concerns stay in endpoint controllers; business logic lives in services; file-system and file-conversion concerns are encapsulated in the `Local_File` and `PDF_Conversor` helper classes.
 
 ## Technical Context
 
@@ -117,7 +117,7 @@ Task decomposition should prioritize:
 1. Project scaffolding: uv/pyproject, settings, logging, MongoDB/Beanie init, `Local_File`, `PDF_Conversor`, `get_time_stamp`.
 2. Authentication: JWKS cache + JWT dependency + tests.
 3. Resume endpoints and services (US1, US2, US3) + tests.
-4. Job-offers endpoint (US4, US5): agent client, `get_job_offers_from_ai_agent`, `get_job_offers_from_cache`, persistence in `jobs`, response mapping + tests.
+4. Job-offers endpoint (US4, US5): mandatory `location` query parameter, `min_score` defaulting to `MIN_RESUME_SCORE`, agent client fed with `location` + `min_score`, `get_job_offers_from_ai_agent`, location-aware `get_job_offers_from_cache`, persistence in `jobs` with `location`/`presence`, response mapping + tests.
 5. Cover-letter endpoint (US6) + tests.
 6. Adapted-resume endpoint (US7) + tests.
 7. OpenAPI endpoint behavior, error-envelope consistency, quickstart validation.

@@ -1,6 +1,6 @@
 # Phase 0 — Research and Decisions
 
-**Feature**: `001-job-seeker-api` | **Date**: 2026-11-02
+**Feature**: `001-job-seeker-api` | **Date**: 2026-11-02 | **Updated**: 2026-11-03
 
 This document records every decision taken while planning, the rationale, and the alternatives considered. Inputs: [spec.md](./spec.md), `/speckit-prompts/plan.md`, `/speckit-prompts/specify.md`, `/README.md`, `/.specify/memory/constitution.md` (v2.0.0).
 
@@ -36,9 +36,10 @@ This document records every decision taken while planning, the rationale, and th
   LANGGRAPH_URL = "http://localhost:2024"
   LANGGRAPH_ASSISTANT_ID = "job_seeker"
   MAX_UPLOAD_SIZE_MB = "10"
+  MIN_RESUME_SCORE = "0.5"
   ```
 
-- **Rationale**: FR-015 names `KEYCLOAK_URL`, `REALM`, `JWKS_URL`, `EXPECTED_ISSUER`; `/speckit-prompts/plan.md` uses `ISSUER`. `EXPECTED_ISSUER` (spec naming) wins; both URLs are derivable but overridable for deployments where the external issuer URL differs from the internal fetch URL.
+- **Rationale**: FR-015 names `KEYCLOAK_URL`, `REALM`, `JWKS_URL`, `EXPECTED_ISSUER`; `/speckit-prompts/plan.md` uses `ISSUER`. `EXPECTED_ISSUER` (spec naming) wins; both URLs are derivable but overridable for deployments where the external issuer URL differs from the internal fetch URL. `MIN_RESUME_SCORE` (default `0.5`) provides the default `min_score` for `GET /job-offers` when the query parameter is omitted (updated plan notes).
 - **Alternatives**: hard-coding derived URLs only (rejected: container deployments often split internal/external URLs).
 
 ## D4 — MongoDB access: Beanie ODM
@@ -72,8 +73,8 @@ This document records every decision taken while planning, the rationale, and th
 
 ## D8 — `time_range` format and query validation
 
-- **Decision**: `time_range` matches `^\d{2}[DH]$` (e.g., `03D` = last 3 days, `12H` = last 12 hours), validated with a Pydantic pattern. `role_search_string` must be alphabetic (letters and spaces, no digits): pattern `^[A-Za-z][A-Za-z ]*$`. `min_score` is a float in `[0, 1]`, optional. `use_cache` is a boolean query parameter (accepts `true`/`false`), optional, defaulting to `false`. `job_offer_id` must be a UUID. Validation failures → **400 Bad Request**.
-- **Rationale**: Formats mandated by `/speckit-prompts/plan.md`; resolves the spec's open `time_range` assumption. The notes renamed the role query parameter from `role_title` (spec wording) to `role_search_string`; the contract uses `role_search_string` and the spec's FR-010 should be read with that name.
+- **Decision**: `time_range` matches `^\d{2}[DH]$` (e.g., `03D` = last 3 days, `12H` = last 12 hours), validated with a Pydantic pattern. `role_search_string` must be alphabetic (letters and spaces, no digits): pattern `^[A-Za-z][A-Za-z ]*$`. `location` is a mandatory free-text string with no format rules. `min_score` is a float in `[0, 1]`, optional, defaulting to the `MIN_RESUME_SCORE` environment variable (0.5) when omitted; it is fed to the AI agent on fresh fetches and applied as a filter on cache reads. `use_cache` is a boolean query parameter (accepts `true`/`false`), optional, defaulting to `false`. `job_offer_id` must be a UUID. Validation failures → **400 Bad Request**.
+- **Rationale**: Formats mandated by `/speckit-prompts/plan.md`; resolves the spec's open `time_range` assumption. The notes renamed the role query parameter from `role_title` (spec wording) to `role_search_string`; the contract uses `role_search_string` and the spec's FR-010 should be read with that name. The updated notes also add the mandatory `location` parameter and the `MIN_RESUME_SCORE` default for `min_score`; the spec's FR-010 should be read with those additions.
 - **Alternatives**: enum values like `last_7_days` (mentioned in spec assumptions, superseded by the plan notes).
 
 ## D8b — `get_time_stamp` helper
@@ -96,16 +97,16 @@ This document records every decision taken while planning, the rationale, and th
 
 ## D11 — LangGraph agent integration
 
-- **Decision**: A single `agent_client.py` wraps `langgraph-sdk` (`get_client(url=LANGGRAPH_URL)`), creating a thread per request and invoking the configured assistant. Three operations: `fetch_job_offers(resume_markdown, role_title, time_range, min_score)`, `generate_cover_letter(resume_markdown, job_description, user_prompt?)`, `adapt_resume(resume_markdown, job_description, user_prompt?)`. Agent unreachable/timeout → **503**. Exact graph inputs/outputs are finalized in the tasks phase, against the assumed schemas in the notes.
+- **Decision**: A single `agent_client.py` wraps `langgraph-sdk` (`get_client(url=LANGGRAPH_URL)`), creating a thread per request and invoking the configured assistant. Three operations: `fetch_job_offers(resume_markdown, role_search_string, location, time_range, min_score)`, `generate_cover_letter(resume_markdown, job_description, user_prompt?)`, `adapt_resume(resume_markdown, job_description, user_prompt?)`. Agent unreachable/timeout → **503**. The job-offer fetch feeds the agent the delta time range, the user's resume in markdown, `role_search_string`, `location`, and `min_score`; the agent's returned offers include `location` and `presence` per the assumed schema in the notes. Exact graph inputs/outputs are finalized in the tasks phase.
 - **Rationale**: FR-006; isolating the SDK behind one client keeps services testable (stubbed in unit tests, mocked in integration tests).
 - **Alternatives**: direct HTTP calls to the agent server (rejected: stack mandates the SDK).
 
 ## D12 — Job-offer persistence, cache flow, and response mapping
 
-- **Decision**: The `jobs` collection is per-user and self-sufficient (no `jobs_scored` collection): each document stores `job_offer_id` (UUID generated at creation), `user_email`, `role_search_string`, `role_title`, `company`, `published_date`, zip-compressed `description` (BinData), `employees`, `salary_range`, `score`, `adapted_resume` (download URL), and `time_stamp` (when the offer was found, UTC).
-  - `get_job_offers_from_cache(user_email, role_search_string, time_range)`: queries `jobs` for the user + search string with `time_stamp >= get_time_stamp(time_range)`, applying the `min_score` filter when provided.
-  - `get_job_offers_from_ai_agent(user_email, role_search_string, time_range)`: loads the user's resume, converts it to markdown, feeds the agent (delta time range + resume markdown + `role_search_string`) via the LangGraph SDK, then for each returned offer: converts `adapted_resume` (markdown bytes) to PDF and stores it per D6, generates its download URL, zip-compresses `description`, and inserts a `jobs` document.
-  - The service always returns via `get_job_offers_from_cache` — directly when `use_cache=true`, and after the agent fetch when `use_cache=false` — so the response is uniformly sourced from MongoDB. The compressed description is returned as base64 (`format: binary` in the contract).
+- **Decision**: The `jobs` collection is per-user and self-sufficient (no `jobs_scored` collection): each document stores `job_offer_id` (UUID generated at creation), `user_email`, `role_search_string`, `role_title`, `company`, `location`, `presence` (`on-site` | `hybrid` | `remote` | `unknown`), `published_date`, zip-compressed `description` (BinData), `employees`, `salary_range`, `score`, `adapted_resume` (download URL), and `time_stamp` (when the offer was found, UTC).
+  - `get_job_offers_from_cache(user_email, role_search_string, location, time_range)`: queries `jobs` for the user + search string + location with `time_stamp >= get_time_stamp(time_range)`, applying the `min_score` filter (which defaults to `MIN_RESUME_SCORE` when the query parameter is omitted).
+  - `get_job_offers_from_ai_agent(user_email, role_search_string, location, time_range, min_score)`: loads the user's resume, converts it to markdown, feeds the agent (delta time range + resume markdown + `role_search_string` + `location` + `min_score`) via the LangGraph SDK, then for each returned offer: converts `adapted_resume` (markdown bytes) to PDF and stores it per D6, generates its download URL, zip-compresses `description`, and inserts a `jobs` document (including `location` and `presence`).
+  - The service (`user_email`, `role_search_string`, `time_range`, `location`, `min_score`, `use_cache`) first reads the user's `resumes` document and returns 404 when its `resume` property is empty. It always returns via `get_job_offers_from_cache` — directly when `use_cache=true`, and after the agent fetch (which populates `jobs`) when `use_cache=false` — so the response is uniformly sourced from MongoDB. The compressed description is returned as base64 (`format: binary` in the contract). Response items include `location` and `presence`.
 - **Rationale**: Matches the mandated merged schema and the cache/AI-agent flow; base64 keeps the response valid JSON while preserving the binary payload.
 - **Alternatives**: separate `jobs_scored` collection (superseded: the notes merged score into `jobs`), returning agent results directly (rejected: the notes mandate returning from the cache read).
 
