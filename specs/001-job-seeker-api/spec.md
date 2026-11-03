@@ -61,15 +61,15 @@ As a user of an API client, I want to download my resume from the backend server
 
 ### User Story 4 — Get Qualified Job Offers (Priority: P2)
 
-As an API client user, I want to get job offers for a role published in a past time range enriched with an adapted resume, so that I can easily apply.
+As an API client user, I want to get job offers for a role published in a past time range enriched with an adapted resume by an AI agent, so that I can easily apply.
 
 **Why this priority**: This is the core value proposition — matching the user's resume against job offers via the external agent — but it depends on a stored resume (US1).
 
-**Independent Test**: Can be fully tested by uploading a resume, then calling `GET /job-offers` with mandatory query parameters and verifying the response matches the defined schema.
+**Independent Test**: Can be fully tested by uploading a resume, then calling `GET /job-offers?use_cache=false` with mandatory query parameters and verifying the response matches the defined schema.
 
 **Acceptance Scenarios**:
 
-1. **Given** an authenticated user who has previously uploaded a resume, **When** the user calls `GET /job-offers` with `role_title` and `time_range` (and optionally `min_score`), **Then** the backend returns a list of job offers matching the defined JSON schema, where each job offer includes an adapted resume, a job description, a score indicating how well the user's resume matches the job offer, the salary range, and the company's number of employees.
+1. **Given** an authenticated user who has previously uploaded a resume, **When** the user calls `GET /job-offers` with `role_search_string`, `time_range`, and `use_cache=false` (plus optional `min_score`), **Then** the backend returns a list of job offers produced by the AI agent according to the query parameters, matching the defined JSON schema, where each job offer includes an adapted resume, a job description, a score indicating how well the user's resume matches the job offer, the salary range, and the company's number of employees.
 2. **Given** an authenticated user who has previously uploaded a resume, **When** the user calls `GET /job-offers` and no job offers match the query parameter values, **Then** the backend returns a `SUCCESS` response with status 200 and an empty list.
 3. **Given** a non-authenticated user, **When** the user calls `GET /job-offers`, **Then** the response is 401 Unauthorized.
 4. **Given** an authenticated user, **When** the user calls `GET /job-offers` and misses any mandatory parameter, **Then** the response is 400 Bad Request.
@@ -77,11 +77,27 @@ As an API client user, I want to get job offers for a role published in a past t
 
 ---
 
-### User Story 5 — Download a Cover Letter (Priority: P3)
+### User Story 5 — Get Qualified Job Offers from Cache (Priority: P2)
+
+As an API client user, I want to get job offers for a role published in a past time range from the web application cache, so that I can save costs on an AI agent.
+
+**Why this priority**: Reusing previously fetched results avoids repeated paid agent calls; it shares the same endpoint and response contract as US4 but sources data from the cache.
+
+**Independent Test**: Can be fully tested by uploading a resume, fetching job offers once (US4), then calling `GET /job-offers?use_cache=true` with the same query parameters and verifying the response is built from cached data without invoking the agent.
+
+**Acceptance Scenarios**:
+
+1. **Given** an authenticated user who has previously uploaded a resume, **When** the user calls `GET /job-offers` with `role_search_string`, `time_range`, and `use_cache=true` (plus optional `min_score`), **Then** the backend returns a list of job offers built from cached data according to the query parameters, matching the defined JSON schema, where each job offer includes an adapted resume, a job description, a score, the salary range, and the company's number of employees.
+2. **Given** an authenticated user who has previously uploaded a resume, **When** the user calls `GET /job-offers` with `use_cache=true` and no cached job offers match the query parameter values, **Then** the backend returns a `SUCCESS` response with status 200 and an empty list.
+3. **Given** a non-authenticated user, **When** the user calls `GET /job-offers`, **Then** the response is 401 Unauthorized.
+
+---
+
+### User Story 6 — Download a Cover Letter (Priority: P3)
 
 As an API client user, I want to download a cover letter generated for a specific job offer, so that I can easily apply.
 
-**Why this priority**: Cover letters enhance the application but depend on job offers already being fetched (US4) and a resume being stored (US1).
+**Why this priority**: Cover letters enhance the application but depend on job offers already being fetched (US4/US5) and a resume being stored (US1).
 
 **Independent Test**: Can be fully tested by uploading a resume, fetching job offers, then calling `GET /cover-letter?job_offer_id=<id>` and verifying a plain-text file is returned.
 
@@ -95,11 +111,11 @@ As an API client user, I want to download a cover letter generated for a specifi
 
 ---
 
-### User Story 6 — Download an Adapted Resume (Priority: P3)
+### User Story 7 — Download an Adapted Resume (Priority: P3)
 
 As an API client user, I want to download an adapted resume to a job offer, so that I can apply easily.
 
-**Why this priority**: Adapted resumes are a premium output that depends on job offers (US4) and a stored resume (US1).
+**Why this priority**: Adapted resumes are a premium output that depends on job offers (US4/US5) and a stored resume (US1).
 
 **Independent Test**: Can be fully tested by uploading a resume, fetching job offers, then calling `GET /resumes/{user_email}/job_offer/{job_offer_id}` and verifying a pdf file is returned.
 
@@ -137,7 +153,7 @@ As an API client user, I want to download an adapted resume to a job offer, so t
 - **FR-007**: `POST /resumes` MUST accept a resume file (markdown, docx, or pdf) via multipart/form-data with `UploadFile`, `Form`, and `File` from FastAPI, and store it for the authenticated user.
 - **FR-008**: `PUT /resumes` MUST replace an existing resume for the authenticated user, accepting the same formats and multipart approach as `POST /resumes`.
 - **FR-009**: `GET /resumes/{user_email}` MUST return the user's resume in pdf format via multipart/form-data.
-- **FR-010**: `GET /job-offers` MUST accept `role_title` (mandatory), `time_range` (mandatory), and `min_score` (optional) as query parameters, and return a list of qualified job offers matching the defined response schema; when no offers match, it MUST return a `SUCCESS` response with status 200 and an empty list.
+- **FR-010**: `GET /job-offers` MUST accept `role_search_string` (mandatory), `time_range` (mandatory), `use_cache` (optional boolean, default `false`), and `min_score` (optional) as query parameters, and return a list of qualified job offers matching the defined response schema; when no offers match, it MUST return a `SUCCESS` response with status 200 and an empty list.
 - **FR-011**: `GET /cover-letter` MUST accept `job_offer_id` (mandatory) and `user_prompt` (optional) as query parameters, and return a plain-text cover letter file via multipart/form-data.
 - **FR-012**: `GET /resumes/{user_email}/job_offer/{job_offer_id}` MUST return a resume adapted to the specified job offer in pdf format via multipart/form-data. Without the optional `user_prompt` query parameter, it MUST return the adapted resume already generated during the `GET /job-offers` flow; with `user_prompt`, it MUST return a newly adapted resume incorporating the prompt.
 - **FR-013**: All endpoints MUST be protected by Keycloak JWT authentication via a FastAPI dependency that extracts the `Authorization` header, verifies the token signature, and extracts user claims.
@@ -145,6 +161,7 @@ As an API client user, I want to download an adapted resume to a job offer, so t
 - **FR-015**: Keycloak configuration MUST be defined via environment variables: `KEYCLOAK_URL`, `REALM`, `JWKS_URL`, and `EXPECTED_ISSUER`.
 - **FR-016**: Users MUST NOT be able to access resources belonging to other users (enforced by matching the JWT email claim to the requested `user_email`; mismatches return 403 Forbidden).
 - **FR-017**: `POST /resumes` MUST return 409 Conflict when the authenticated user already has an uploaded resume, regardless of whether the same or a different file is submitted; replacement MUST only happen via `PUT /resumes`.
+- **FR-018**: When `use_cache=false`, `GET /job-offers` MUST obtain job offers from the external AI agent and persist them (offers and per-user scores) so they can serve later cache reads. When `use_cache=true`, it MUST build the response from previously fetched (cached) data without invoking the agent.
 
 ### Key Entities
 

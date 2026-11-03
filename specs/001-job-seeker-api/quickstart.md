@@ -91,17 +91,19 @@ curl "$BASE/resumes/other@example.com" -H "Authorization: Bearer $TOKEN"  # → 
 # with no prior upload → 404
 ```
 
-### US4 — Get qualified job offers
+### US4 / US5 — Get qualified job offers (fresh from the AI agent / from cache)
 
 ```bash
-curl "$BASE/job-offers?role_title=software%20engineer&time_range=03D&min_score=0.6" \
-  -H "Authorization: Bearer $TOKEN"           # → 200 {"status":"SUCCESS","job_offers":[...]}
+curl "$BASE/job-offers?role_search_string=software%20engineer&time_range=03D&min_score=0.6&use_cache=false" \
+  -H "Authorization: Bearer $TOKEN"           # → 200 {"status":"SUCCESS","job_offers":[...]} (agent fetch)
+curl "$BASE/job-offers?role_search_string=software%20engineer&time_range=03D&use_cache=true" \
+  -H "Authorization: Bearer $TOKEN"           # → 200 built from cached data, no agent call
 curl "$BASE/job-offers?time_range=03D" -H "Authorization: Bearer $TOKEN"   # → 400
-curl "$BASE/job-offers?role_title=dev&time_range=7days" -H "Authorization: Bearer $TOKEN"  # → 400
-# with no prior upload → 404; agent down → 503
+curl "$BASE/job-offers?role_search_string=dev&time_range=7days" -H "Authorization: Bearer $TOKEN"  # → 400
+# with no prior upload → 404; agent down (use_cache=false) → 503
 ```
 
-### US5 — Download a cover letter
+### US6 — Download a cover letter
 
 ```bash
 curl "$BASE/cover-letter?job_offer_id=<uuid>" -H "Authorization: Bearer $TOKEN" -OJ  # → 200 text file
@@ -109,12 +111,15 @@ curl "$BASE/cover-letter" -H "Authorization: Bearer $TOKEN"             # → 40
 curl "$BASE/cover-letter?job_offer_id=<unknown-uuid>" -H "Authorization: Bearer $TOKEN"  # → 404
 ```
 
-### US6 — Download an adapted resume
+### US7 — Download an adapted resume
 
 ```bash
-curl "$BASE/resumes/$EMAIL/job_offer/<uuid>" -H "Authorization: Bearer $TOKEN" -OJ   # → 200 PDF
+curl "$BASE/resumes/$EMAIL/job_offer/<uuid>" -H "Authorization: ******" -OJ   # → 200 PDF (stored adapted resume)
 curl "$BASE/resumes/$EMAIL/job_offer/<uuid>?user_prompt=emphasize%20python" \
-  -H "Authorization: Bearer $TOKEN" -OJ       # → 200 regenerated PDF
+  -H "Authorization: ******" -OJ       # → 200 regenerated PDF
+curl "$BASE/resumes/$EMAIL/job_offer/<unknown-uuid>" -H "Authorization: ******"  # → 404
+curl "$BASE/resumes/other@example.com/job_offer/<uuid>" -H "Authorization: ******"  # → 403
+# stored adapted-resume file missing on disk → 500 (regenerate with user_prompt)
 ```
 
 ## Definition of done (per constitution)

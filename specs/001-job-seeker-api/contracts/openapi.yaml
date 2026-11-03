@@ -177,7 +177,7 @@ paths:
   /resumes/{user_email}/job_offer/{job_offer_id}:
     get:
       tags: [resumes]
-      summary: Download (or regenerate) a resume adapted to a job offer (US6)
+      summary: Download (or regenerate) a resume adapted to a job offer (US7)
       security:
         - bearerAuth: []
       parameters:
@@ -234,7 +234,16 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: Job offer or adapted resume not found
+          description: Job offer or user resume not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: >-
+            Metadata/file-system inconsistency: the adapted-resume file pointed
+            to by the job's adapted_resume property is missing on disk. The
+            client should generate a new adapted resume with a specific prompt.
           content:
             application/json:
               schema:
@@ -249,17 +258,17 @@ paths:
   /job-offers:
     get:
       tags: [job-offers]
-      summary: Get job offers qualified against the user's resume (US4)
+      summary: Get job offers qualified against the user's resume (US4 fresh via AI agent, US5 from cache)
       security:
         - bearerAuth: []
       parameters:
-        - name: role_title
+        - name: role_search_string
           in: query
           required: true
           schema:
             type: string
             pattern: "^[A-Za-z][A-Za-z ]*$"
-          description: Alphabetic role title, e.g. "software engineer"
+          description: Alphabetic search string, e.g. "software engineer"
         - name: time_range
           in: query
           required: true
@@ -275,6 +284,16 @@ paths:
             minimum: 0
             maximum: 1
           description: Minimum agent score filter, e.g. 0.6
+        - name: use_cache
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: false
+          description: >-
+            When true, the response is built from previously fetched (cached)
+            data without invoking the AI agent; when false (default), job
+            offers are fetched from the AI agent and persisted.
       responses:
         "200":
           description: Qualified job offers
@@ -461,4 +480,4 @@ components:
         adapted_resume:
           type: string
           format: uri
-          description: URL to download the adapted resume PDF (US6 endpoint)
+          description: URL to directly download the adapted resume PDF (US7 endpoint)

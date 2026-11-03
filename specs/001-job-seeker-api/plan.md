@@ -14,7 +14,7 @@ FastAPI backend exposing a versioned REST API (`/api/v1`) that lets Keycloak-aut
 
 **Primary Dependencies**: FastAPI, Uvicorn, Beanie (MongoDB ODM over Motor), Pydantic v2 + pydantic-settings, python-jose[cryptography], httpx, langgraph-sdk, python-multipart, pymupdf4llm, Markdown + WeasyPrint; packages managed with uv
 
-**Storage**: MongoDB collections `resumes`, `jobs`, `jobs_scored` (via Beanie); local file system with per-user folders under `resumes/` for resume PDFs and adapted-resume PDFs
+**Storage**: MongoDB collections `resumes` and `jobs` (via Beanie; `jobs` is per-user and doubles as the cache store); local file system with per-user folders under `resumes/` for resume PDFs and adapted-resume PDFs
 
 **Testing**: pytest + pytest-asyncio; unit tests with stubs; integration tests with mocks and Testcontainers (MongoDB)
 
@@ -79,8 +79,7 @@ src/
 │   │   └── mongo.py                 # Motor client + init_beanie document registration
 │   ├── models/
 │   │   ├── resume.py                # Resume document (resumes collection) + Resume repository class
-│   │   ├── job.py                   # Job document (jobs collection)
-│   │   └── job_scored.py            # JobScored document (jobs_scored collection)
+│   │   └── job.py                   # Job document (jobs collection, per-user, cache store)
 │   ├── schemas/
 │   │   ├── common.py                # SUCCESS/FAILURE response envelope, error schema
 │   │   ├── resumes.py
@@ -88,6 +87,7 @@ src/
 │   └── services/
 │       ├── local_file.py            # Local_File: read/write/delete on the file system
 │       ├── pdf_conversor.py         # PDF_Conversor: docx_to_pdf, pdf_to_markdown, markdown_to_pdf
+│       ├── time_utils.py            # get_time_stamp(time_range) -> UTC timestamp string
 │       ├── agent_client.py          # LangGraph SDK wrapper (job offers, cover letter, adapted resume)
 │       ├── resume_service.py
 │       ├── job_offer_service.py
@@ -102,7 +102,7 @@ src/
 
 ## Phase 0: Research and Decisions
 
-See [research.md](./research.md). Resolved unknowns include: the file-conversion stack (docx↔pdf↔markdown), JWKS caching strategy, the file-system layout under the `resumes/` root folder, the `time_range` format, the SUCCESS/FAILURE response envelope, and the design of the adapted-resume endpoint (US6), which the input notes do not detail.
+See [research.md](./research.md). Resolved unknowns include: the file-conversion stack (docx↔pdf↔markdown), JWKS caching strategy, the file-system layout under the `resumes/` root folder, the `time_range` format and `get_time_stamp` helper, the `use_cache` flow (cache read vs AI-agent fetch over the per-user `jobs` collection), the SUCCESS/FAILURE response envelope, and the adapted-resume endpoint design (US7).
 
 ## Phase 1: Design Outputs
 
@@ -114,12 +114,12 @@ See [research.md](./research.md). Resolved unknowns include: the file-conversion
 
 Task decomposition should prioritize:
 
-1. Project scaffolding: uv/pyproject, settings, logging, MongoDB/Beanie init, `Local_File`, `PDF_Conversor`.
+1. Project scaffolding: uv/pyproject, settings, logging, MongoDB/Beanie init, `Local_File`, `PDF_Conversor`, `get_time_stamp`.
 2. Authentication: JWKS cache + JWT dependency + tests.
 3. Resume endpoints and services (US1, US2, US3) + tests.
-4. Job-offers endpoint (US4): agent client, persistence in `jobs`/`jobs_scored`, response mapping + tests.
-5. Cover-letter endpoint (US5) + tests.
-6. Adapted-resume endpoint (US6) + tests.
+4. Job-offers endpoint (US4, US5): agent client, `get_job_offers_from_ai_agent`, `get_job_offers_from_cache`, persistence in `jobs`, response mapping + tests.
+5. Cover-letter endpoint (US6) + tests.
+6. Adapted-resume endpoint (US7) + tests.
 7. OpenAPI endpoint behavior, error-envelope consistency, quickstart validation.
 
 ## Complexity Tracking

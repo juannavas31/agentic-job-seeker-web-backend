@@ -43,7 +43,7 @@ This document records every decision taken while planning, the rationale, and th
 
 ## D4 — MongoDB access: Beanie ODM
 
-- **Decision**: Beanie (async, over Motor) with three `Document` classes — `User`, `Job`, `JobScored` — registered via `init_beanie` at app startup; indexes declared in the document `Settings` and created by Beanie.
+- **Decision**: Beanie (async, over Motor) with two `Document` classes — `Resume` (collection `resumes`) and `Job` (collection `jobs`) — registered via `init_beanie` at app startup; indexes declared in the document `Settings` and created by Beanie. The `Resume` repository class handles CRUD for both collections, as mandated by the notes.
 - **Rationale**: Mandated by the stack (FR-003); async fits FastAPI; document models keep persistence details out of services (Constitution III).
 - **Alternatives**: raw Motor/PyMongo (more boilerplate, weaker contracts), SQL + Alembic (rejected by the stack decision; `migrations/` stays reserved).
 
@@ -72,9 +72,15 @@ This document records every decision taken while planning, the rationale, and th
 
 ## D8 — `time_range` format and query validation
 
-- **Decision**: `time_range` matches `^\d{2}[DH]$` (e.g., `03D` = last 3 days, `12H` = last 12 hours), validated with a Pydantic pattern. `role_title` must be alphabetic (letters and spaces, no digits): pattern `^[A-Za-z][A-Za-z ]*$`. `min_score` is a float in `[0, 1]`, optional. `job_offer_id` must be a UUID. Validation failures → **400 Bad Request**.
-- **Rationale**: Formats mandated by `/speckit-prompts/plan.md`; resolves the spec's open `time_range` assumption.
+- **Decision**: `time_range` matches `^\d{2}[DH]$` (e.g., `03D` = last 3 days, `12H` = last 12 hours), validated with a Pydantic pattern. `role_search_string` must be alphabetic (letters and spaces, no digits): pattern `^[A-Za-z][A-Za-z ]*$`. `min_score` is a float in `[0, 1]`, optional. `use_cache` is a boolean query parameter (accepts `true`/`false`), optional, defaulting to `false`. `job_offer_id` must be a UUID. Validation failures → **400 Bad Request**.
+- **Rationale**: Formats mandated by `/speckit-prompts/plan.md`; resolves the spec's open `time_range` assumption. The notes renamed the role query parameter from `role_title` (spec wording) to `role_search_string`; the contract uses `role_search_string` and the spec's FR-010 should be read with that name.
 - **Alternatives**: enum values like `last_7_days` (mentioned in spec assumptions, superseded by the plan notes).
+
+## D8b — `get_time_stamp` helper
+
+- **Decision**: A shared helper `get_time_stamp(time_range: str) -> str` converts a `^\d{2}[DH]$` value into seconds, subtracts them from the current Unix timestamp, and returns the result as a UTC-formatted string. Used by the job-offer service to compute the cache cutoff and to feed the agent the delta time range.
+- **Rationale**: Mandated verbatim by the notes' "Common classes and functions" section.
+- **Alternatives**: inlining the computation in the service (rejected: mandated as a shared function, and unit-testable in isolation).
 
 ## D9 — Response envelope and error model
 
@@ -94,17 +100,20 @@ This document records every decision taken while planning, the rationale, and th
 - **Rationale**: FR-006; isolating the SDK behind one client keeps services testable (stubbed in unit tests, mocked in integration tests).
 - **Alternatives**: direct HTTP calls to the agent server (rejected: stack mandates the SDK).
 
-## D12 — Job-offer persistence and response mapping
+## D12 — Job-offer persistence, cache flow, and response mapping
 
-- **Decision**: For each agent-returned offer: convert `adapted_resume` (markdown bytes) to PDF and store per D6; zip-compress `description` (`zipfile`/`zlib`) into `jobs.description` (BinData); insert `jobs` (new UUID `job_offer_id`) and `jobs_scored` (`email`, `job_offer_id`, `score`). The API response returns the compressed description as base64 (`format: binary` in the contract) and `adapted_resume` as a download URL pointing at the US6 endpoint.
-- **Rationale**: Matches the mandated schemas; base64 keeps the response valid JSON while preserving the binary payload.
-- **Alternatives**: returning plain-text descriptions (rejected: contract requires compressed binary), storing offers without scores (rejected: `jobs_scored` is required for per-user scoring).
+- **Decision**: The `jobs` collection is per-user and self-sufficient (no `jobs_scored` collection): each document stores `job_offer_id` (UUID generated at creation), `user_email`, `role_search_string`, `role_title`, `company`, `published_date`, zip-compressed `description` (BinData), `employees`, `salary_range`, `score`, `adapted_resume` (download URL), and `time_stamp` (when the offer was found, UTC).
+  - `get_job_offers_from_cache(user_email, role_search_string, time_range)`: queries `jobs` for the user + search string with `time_stamp >= get_time_stamp(time_range)`, applying the `min_score` filter when provided.
+  - `get_job_offers_from_ai_agent(user_email, role_search_string, time_range)`: loads the user's resume, converts it to markdown, feeds the agent (delta time range + resume markdown + `role_search_string`) via the LangGraph SDK, then for each returned offer: converts `adapted_resume` (markdown bytes) to PDF and stores it per D6, generates its download URL, zip-compresses `description`, and inserts a `jobs` document.
+  - The service always returns via `get_job_offers_from_cache` — directly when `use_cache=true`, and after the agent fetch when `use_cache=false` — so the response is uniformly sourced from MongoDB. The compressed description is returned as base64 (`format: binary` in the contract).
+- **Rationale**: Matches the mandated merged schema and the cache/AI-agent flow; base64 keeps the response valid JSON while preserving the binary payload.
+- **Alternatives**: separate `jobs_scored` collection (superseded: the notes merged score into `jobs`), returning agent results directly (rejected: the notes mandate returning from the cache read).
 
-## D13 — Adapted-resume endpoint (US6) design
+## D13 — Adapted-resume endpoint (US7) design
 
-- **Decision**: `GET /resumes/{user_email}/job_offer/{job_offer_id}` is implemented in the resumes endpoint module. Without `user_prompt`: look up the job, build the stored path `{role_title}_{company}.pdf` (D6), and return it (404 if the job or file is missing). With `user_prompt`: regenerate via the agent (D11) from the stored resume markdown + job description, overwrite the stored PDF, and return it.
-- **Rationale**: The notes omit this endpoint; the spec (US6, FR-012) requires it, including prompt-based adaptation. Reusing the stored artifact avoids needless agent calls and latency (SC-005).
-- **Alternatives**: always regenerate (rejected: slower, costs agent calls, and the job-offers flow already stores the adapted PDF).
+- **Decision**: `GET /resumes/{user_email}/job_offer/{job_offer_id}` is implemented in the resumes endpoint module. The controller verifies the JWT and that the path email matches the JWT email claim (403 otherwise), and accepts the optional `prompt` query parameter. The service: looks up the job in `jobs` (404 if missing), looks up the resume file name in `resumes` (404 if missing), and loads the resume file (500 if missing on disk). If `prompt` is missing or empty → return the adapted-resume PDF **pointed to by the job document's `adapted_resume` property**, read from the file system; if that file is missing → 500 Internal Server Error advising the client to generate a new adapted resume with a specific prompt. If `prompt` is not empty → convert the resume PDF to markdown, call the agent with resume markdown + job description + prompt, convert the returned markdown to PDF, and return it.
+- **Rationale**: Fully specified by the notes; reusing the stored adapted-resume artifact avoids needless agent calls and latency (SC-005). The notes name the query parameter `prompt`; the spec's FR-012 calls it `user_prompt` — the contract exposes `user_prompt` (spec naming) and the spec should be read with that name.
+- **Alternatives**: returning the original resume PDF when no prompt is given (rejected: the notes explicitly resolve to the job's `adapted_resume` file); always regenerate (rejected: slower, costs agent calls, and the job-offers flow already stores the adapted PDF).
 
 ## D14 — Testing strategy
 

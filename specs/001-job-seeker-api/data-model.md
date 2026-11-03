@@ -19,29 +19,26 @@ Managed through the `Resume` repository class (D5). One document per user, upser
 
 **State transitions**: `resume = ""` (no resume) → `POST /resumes` → `resume = "<file-name>"` → `PUT /resumes` → `resume`/`last_updated` updated. There is no delete flow in this feature.
 
-### `jobs` — job offers fetched by the agent
+### `jobs` — job offers fetched for a user
 
-One document per job offer returned by the agent (shared across users; per-user scoring lives in `jobs_scored`).
+One document per job offer found for a user. The collection is per-user and self-sufficient: it carries the score and the adapted-resume URL, so it also serves as the cache store for `GET /job-offers?use_cache=true` (D12).
 
 | Field | Type | Constraints | Notes |
 |---|---|---|---|
 | `job_offer_id` | string (UUID) | required, unique index | generated at creation time |
+| `user_email` | string | required, indexed | owner of the offer (JWT email) |
+| `role_search_string` | string | required, indexed | search string used to find this job |
 | `role_title` | string | required | from the agent |
 | `company` | string | required | from the agent |
 | `published_date` | string | `YYYY-MM-DD` (UTC, date only) | from the agent |
 | `description` | BinData | required | zip-compressed full job description (D12) |
 | `employees` | number | integer ≥ 0 | from the agent |
 | `salary_range` | string | optional/empty allowed | from the agent |
+| `score` | number | float in `[0, 1]` | agent's evaluation confidence for this user |
+| `adapted_resume` | string (URL) | required | URL to directly download the adapted resume |
+| `time_stamp` | string | ISO-8601 UTC datetime | when the offer was found; indexed for cache cutoffs |
 
-### `jobs_scored` — per-user job scores
-
-| Field | Type | Constraints | Notes |
-|---|---|---|---|
-| `email` | string | required | owner of the score |
-| `job_offer_id` | string (UUID) | required | references `jobs.job_offer_id` |
-| `score` | number | float in `[0, 1]` | agent's evaluation confidence |
-
-Compound unique index on `(email, job_offer_id)` prevents duplicate scoring rows for the same user/offer pair.
+Cache queries filter on `(user_email, role_search_string)` with `time_stamp >= get_time_stamp(time_range)` and apply `min_score` when provided (D12).
 
 ## File-system layout
 
@@ -58,7 +55,7 @@ resumes/
 
 - `resumes.resume` empty ⇔ no resume file expected (404 on download/replace).
 - `resumes.resume` non-empty but file missing on disk → data inconsistency → **500 Internal Server Error** (per the GET /resumes notes).
-- Adapted-resume files are created by the `GET /job-offers` flow and may be overwritten by the US6 endpoint when `user_prompt` is supplied (D13).
+- Adapted-resume files are created by the `GET /job-offers` flow. The US7 endpoint returns the file pointed to by the job's `adapted_resume` property when no `user_prompt` is given (500 if the file is missing on disk, advising regeneration with a prompt), and regenerates it via the agent when `user_prompt` is supplied (D13).
 
 ## API-level schemas (Pydantic, `app/schemas/`)
 
@@ -89,11 +86,12 @@ ErrorResponse:   { status: "FAILURE", detail: string }
 
 | Parameter | Endpoint | Rule | Error |
 |---|---|---|---|
-| `role_title` | GET /job-offers | required, `^[A-Za-z][A-Za-z ]*$` | 400 |
+| `role_search_string` | GET /job-offers | required, `^[A-Za-z][A-Za-z ]*$` | 400 |
 | `time_range` | GET /job-offers | required, `^\d{2}[DH]$` | 400 |
 | `min_score` | GET /job-offers | optional, float in `[0, 1]` | 400 |
-| `job_offer_id` | GET /cover-letter, US6 | required (path/query), UUID format | 400 |
-| `user_prompt` | GET /cover-letter, US6 | optional string | — |
+| `use_cache` | GET /job-offers | optional boolean (`true`/`false`), default `false` | 400 |
+| `job_offer_id` | GET /cover-letter, US7 | required (path/query), UUID format | 400 |
+| `user_prompt` | GET /cover-letter, US7 | optional string | — |
 | `user_email` | GET /resumes/... | path, must equal JWT email claim | 403 |
 | upload file | POST/PUT /resumes | required, `.pdf`/`.docx`/`.md`, 0 < size ≤ 10 MB | 400 |
 
@@ -101,9 +99,9 @@ ErrorResponse:   { status: "FAILURE", detail: string }
 
 ```text
 Resume (resumes) 1 ── 0..1 resume file on disk
-Resume (resumes) 1 ── n JobScored (jobs_scored) n ── 1 Job (jobs)
-Job (jobs) 1 ── 0..1 adapted-resume file on disk (per user folder)
+Resume (resumes) 1 ── n Job (jobs)
+Job (jobs) 1 ── 0..1 adapted-resume file on disk (in the owner's user folder)
 ```
 
 - A cover letter is **not persisted**: it is generated on demand by the agent and returned as plain text (spec Key Entities lists it as a conceptual entity only).
-- `jobs` documents are shared reference data; user-specific data (`jobs_scored`, files under the user folder) is always keyed by the JWT email.
+- `jobs` documents are per-user: `user_email` keys each offer to its owner, and `role_search_string` + `time_stamp` support cache lookups (D12).
