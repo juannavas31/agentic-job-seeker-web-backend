@@ -1,192 +1,201 @@
 # Feature Specification: Job Seeker Backend API
 
-**Feature Branch**: `001-job-seeker-api`  
+**Feature Branch**: `001-job-seeker-api`
 **Created**: 2026-10-31
-**Status**: Updated after checklist review
-**Input**: User description: "Backend server offering a RESTful API (FastAPI) with MongoDB/Beanie persistence, Keycloak JWT authentication, and an external LangGraph agent for job-offer fetching, evaluation, resume adaptation, and cover-letter generation."
+**Updated**: 2026-11-21
+**Status**: Draft
+**Input**: User description in `speckit-prompts/specify.md`: FastAPI REST API with MongoDB/Beanie persistence, Keycloak JWT authentication, user profiles and resumes, and a LangGraph agent for job offers and application documents.
 
 ## User Scenarios & Testing *(mandatory)*
 
-### User Story 1 — Upload a Resume (Priority: P1)
+### User Story 1 — Create a Profile (Priority: P1)
 
-As a user of an API client, I want to upload my resume for the first time to the backend server, so that I can use it later.
+As a newly registered user, I want to create a profile so that the backend can store my data.
 
-**Why this priority**: A stored resume is the prerequisite for every other feature (job offers, adapted resumes, cover letters). Without it, nothing else works.
-
-**Independent Test**: Can be fully tested by calling `POST /resumes` with a valid file and JWT, and verifying the resume is persisted and retrievable.
+**Independent Test**: Submit a valid profile with an authenticated request, then retrieve the profile and verify the submitted values.
 
 **Acceptance Scenarios**:
 
-1. **Given** a resume in markdown, docx, or pdf format and an authenticated user with a valid Keycloak JWT, **When** the user calls `POST /resumes` using multipart/form-data, **Then** the resume is stored in the backend and a success response is returned.
-2. **Given** a resume and a non-authenticated user, **When** the user calls `POST /resumes`, **Then** the response is 401 Unauthorized.
-3. **Given** a resume in a format other than docx, pdf, or markdown and an authenticated user, **When** the user calls `POST /resumes`, **Then** the response is 400 Bad Request (invalid data).
-4. **Given** an authenticated user who has already uploaded a resume, **When** the user calls `POST /resumes` with any resume (the same one or a different one), **Then** the response is 409 Conflict. An existing resume MUST be replaced via `PUT /resumes` instead.
+1. **Given** an authenticated user with a valid Keycloak JWT, **When** they submit a valid JSON body to `POST /profile`, **Then** the backend stores and returns the profile data.
+2. **Given** an unauthenticated user, **When** they call `POST /profile`, **Then** the backend returns 401 Unauthorized.
+3. **Given** an authenticated user, **When** they submit an email that does not match the email in their validated JWT, **Then** the backend returns 403 Forbidden.
 
----
+### User Story 2 — Update a Profile (Priority: P1)
 
-### User Story 2 — Replace a Resume (Priority: P1)
+As a user, I want to update my profile credit so that my stored profile remains current.
 
-As a user of an API client, I want to upload an updated version of my resume to the backend server, so that I can use it later.
-
-**Why this priority**: Users must be able to keep their resume current; this is equally critical to the initial upload.
-
-**Independent Test**: Can be fully tested by uploading a resume via `POST /resumes`, then replacing it via `PUT /resumes`, and verifying the new version is stored.
+**Independent Test**: Create a profile, update its credit with `PATCH /profile`, and verify the returned and persisted credit value.
 
 **Acceptance Scenarios**:
 
-1. **Given** a resume and an authenticated user with a valid JWT, **When** the user calls `PUT /resumes` using multipart/form-data, **Then** the resume is stored, replacing the existing one.
-2. **Given** a resume and a non-authenticated user, **When** the user calls `PUT /resumes`, **Then** the response is 401 Unauthorized.
-3. **Given** a resume in a format other than docx, pdf, or markdown and an authenticated user, **When** the user calls `PUT /resumes`, **Then** the response is 400 Bad Request.
-4. **Given** an authenticated user who has previously uploaded a resume, **When** the user uploads a new resume in a different format via `PUT /resumes`, **Then** the backend deletes the previous resume and stores the new one.
-5. **Given** an authenticated user who has not previously uploaded any resume, **When** the user calls `PUT /resumes`, **Then** the response is 404 Not Found.
+1. **Given** an authenticated user with an existing profile, **When** they submit a valid credit value to `PATCH /profile`, **Then** the backend updates and returns the profile with the new credit.
+2. **Given** an unauthenticated user, **When** they call `PATCH /profile`, **Then** the backend returns 401 Unauthorized.
+3. **Given** an authenticated user with no profile, **When** they call `PATCH /profile`, **Then** the backend returns 404 Not Found.
 
----
+### User Story 3 — View a Profile (Priority: P1)
 
-### User Story 3 — Download Own Resume (Priority: P2)
+As a user, I want to retrieve my profile so that I can view my stored data.
 
-As a user of an API client, I want to download my resume from the backend server, so that I can use it later.
-
-**Why this priority**: Downloading the stored resume is important for user convenience but is not required before job-offer or cover-letter flows can deliver value.
-
-**Independent Test**: Can be fully tested by uploading a resume, then calling `GET /resumes/{user_email}` and verifying the returned file matches the uploaded content.
+**Independent Test**: Create a profile and call `GET /profile` with its owner's JWT; verify the JSON response contains the stored profile data.
 
 **Acceptance Scenarios**:
 
-1. **Given** an authenticated user with a valid JWT who has previously uploaded a resume, **When** the user calls `GET /resumes/{user_email}` with their own email, **Then** the backend returns the user's resume in pdf format using multipart/form-data.
-2. **Given** a non-authenticated user, **When** the user calls `GET /resumes/{user_email}`, **Then** the response is 401 Unauthorized.
-3. **Given** an authenticated user who has not previously uploaded any resume, **When** the user calls `GET /resumes/{user_email}`, **Then** the response is 404 Not Found.
-4. **Given** an authenticated user, **When** the user calls `GET /resumes/{user_email}` with another user's email, **Then** the response is 403 Forbidden.
+1. **Given** an authenticated user with an existing profile, **When** they call `GET /profile`, **Then** the backend returns their profile as a JSON object.
+2. **Given** an unauthenticated user, **When** they call `GET /profile`, **Then** the backend returns 401 Unauthorized.
+3. **Given** an authenticated user with no profile, **When** they call `GET /profile`, **Then** the backend returns 404 Not Found.
 
----
+### User Story 4 — Upload a Resume (Priority: P1)
 
-### User Story 4 — Get Qualified Job Offers (Priority: P2)
+As a user, I want to upload a resume for the first time so that I can use it in job-search workflows.
 
-As an API client user, I want to get job offers for a role published in a past time range enriched with an adapted resume by an AI agent, so that I can easily apply.
-
-**Why this priority**: This is the core value proposition — matching the user's resume against job offers via the external agent — but it depends on a stored resume (US1).
-
-**Independent Test**: Can be fully tested by uploading a resume, then calling `GET /job-offers?use_cache=false` with mandatory query parameters and verifying the response matches the defined schema.
+**Independent Test**: Upload a supported file using `POST /resumes`, then retrieve it and verify it is associated with the authenticated user's profile.
 
 **Acceptance Scenarios**:
 
-1. **Given** an authenticated user who has previously uploaded a resume, **When** the user calls `GET /job-offers` with `role_search_string`, `time_range`, and `use_cache=false` (plus optional `min_score`), **Then** the backend returns a list of job offers produced by the AI agent according to the query parameters, matching the defined JSON schema, where each job offer includes an adapted resume, a job description, a score indicating how well the user's resume matches the job offer, the salary range, and the company's number of employees.
-2. **Given** an authenticated user who has previously uploaded a resume, **When** the user calls `GET /job-offers` and no job offers match the query parameter values, **Then** the backend returns a `SUCCESS` response with status 200 and an empty list.
-3. **Given** a non-authenticated user, **When** the user calls `GET /job-offers`, **Then** the response is 401 Unauthorized.
-4. **Given** an authenticated user, **When** the user calls `GET /job-offers` and misses any mandatory parameter, **Then** the response is 400 Bad Request.
-5. **Given** an authenticated user who has not uploaded any resume, **When** the user calls `GET /job-offers`, **Then** the response is 404 Not Found (resume missing).
+1. **Given** a non-empty Markdown, DOCX, or PDF resume and an authenticated user, **When** they submit it to `POST /resumes` using multipart/form-data, **Then** the backend stores it and updates the profile with the file name and last-updated time.
+2. **Given** an unauthenticated user, **When** they call `POST /resumes`, **Then** the backend returns 401 Unauthorized.
+3. **Given** an authenticated user, **When** they upload a file in a format other than Markdown, DOCX, or PDF, **Then** the backend returns 400 Bad Request.
+4. **Given** an authenticated user, **When** they upload an empty file, **Then** the backend returns 400 Bad Request.
+5. **Given** an authenticated user who already has a resume, **When** they call `POST /resumes` with any file, **Then** the backend returns 409 Conflict; an existing resume must be replaced with `PUT /resumes`.
+6. **Given** an authenticated user, **When** the multipart `user_email` does not match the email in their validated JWT, **Then** the backend returns 403 Forbidden.
 
----
+### User Story 5 — Replace a Resume (Priority: P1)
 
-### User Story 5 — Get Qualified Job Offers from Cache (Priority: P2)
+As a user, I want to replace my resume so that later job-search workflows use the updated document.
 
-As an API client user, I want to get job offers for a role published in a past time range from the web application cache, so that I can save costs on an AI agent.
-
-**Why this priority**: Reusing previously fetched results avoids repeated paid agent calls; it shares the same endpoint and response contract as US4 but sources data from the cache.
-
-**Independent Test**: Can be fully tested by uploading a resume, fetching job offers once (US4), then calling `GET /job-offers?use_cache=true` with the same query parameters and verifying the response is built from cached data without invoking the agent.
+**Independent Test**: Upload an initial resume, replace it using `PUT /resumes`, then retrieve it and verify the replacement content and updated file metadata.
 
 **Acceptance Scenarios**:
 
-1. **Given** an authenticated user who has previously uploaded a resume, **When** the user calls `GET /job-offers` with `role_search_string`, `time_range`, and `use_cache=true` (plus optional `min_score`), **Then** the backend returns a list of job offers built from cached data according to the query parameters, matching the defined JSON schema, where each job offer includes an adapted resume, a job description, a score, the salary range, and the company's number of employees.
-2. **Given** an authenticated user who has previously uploaded a resume, **When** the user calls `GET /job-offers` with `use_cache=true` and no cached job offers match the query parameter values, **Then** the backend returns a `SUCCESS` response with status 200 and an empty list.
-3. **Given** a non-authenticated user, **When** the user calls `GET /job-offers`, **Then** the response is 401 Unauthorized.
+1. **Given** an authenticated user with an existing resume and a non-empty supported file, **When** they call `PUT /resumes` using multipart/form-data, **Then** the backend replaces the stored resume and updates its file name and last-updated time.
+2. **Given** an unauthenticated user, **When** they call `PUT /resumes`, **Then** the backend returns 401 Unauthorized.
+3. **Given** an authenticated user, **When** they upload an unsupported or empty file to `PUT /resumes`, **Then** the backend returns 400 Bad Request and does not replace the existing resume.
+4. **Given** an authenticated user with no existing resume, **When** they call `PUT /resumes`, **Then** the backend returns 404 Not Found.
+5. **Given** an authenticated user, **When** the multipart `user_email` does not match the email in their validated JWT, **Then** the backend returns 403 Forbidden.
 
----
+### User Story 6 — Download a Resume (Priority: P2)
 
-### User Story 6 — Download a Cover Letter (Priority: P3)
+As a user, I want to download my resume so that I can use it outside the backend.
 
-As an API client user, I want to download a cover letter generated for a specific job offer, so that I can easily apply.
-
-**Why this priority**: Cover letters enhance the application but depend on job offers already being fetched (US4/US5) and a resume being stored (US1).
-
-**Independent Test**: Can be fully tested by uploading a resume, fetching job offers, then calling `GET /cover-letter?job_offer_id=<id>` and verifying a plain-text file is returned.
+**Independent Test**: Upload a resume and retrieve it using `GET /resumes/{user-email}`; verify the multipart response contains a PDF file.
 
 **Acceptance Scenarios**:
 
-1. **Given** an authenticated user with an existing `job_offer_id`, **When** the user calls `GET /cover-letter?job_offer_id=<id>`, **Then** the backend returns a cover letter file in plain-text format using multipart/form-data.
-2. **Given** an authenticated user, **When** the user calls `GET /cover-letter` with a non-existing `job_offer_id`, **Then** the response is 404 Not Found.
-3. **Given** an authenticated user who has not uploaded a resume, **When** the user calls `GET /cover-letter` with an existing `job_offer_id`, **Then** the response is 404 Not Found. (Not realistic in practice: uploading a resume is a prerequisite for obtaining a valid `job_offer_id`.)
-4. **Given** an authenticated user, **When** the user calls `GET /cover-letter` with no `job_offer_id` parameter, **Then** the response is 400 Bad Request.
-5. **Given** a non-authenticated user, **When** the user calls `GET /cover-letter`, **Then** the response is 401 Unauthorized.
+1. **Given** an authenticated user with an uploaded resume, **When** they call `GET /resumes/{user-email}` with their own email, **Then** the backend returns a multipart/form-data response containing the resume as a PDF file.
+2. **Given** an unauthenticated user, **When** they call `GET /resumes/{user-email}`, **Then** the backend returns 401 Unauthorized.
+3. **Given** an authenticated user with no uploaded resume, **When** they call `GET /resumes/{user-email}`, **Then** the backend returns 404 Not Found.
+4. **Given** an authenticated user, **When** they request a different user's email, **Then** the backend returns 403 Forbidden.
+5. **Given** an authenticated user, **When** they call this endpoint with query parameters, **Then** the backend rejects the request because this endpoint accepts no query parameters.
 
----
+### User Story 7 — Find Qualified Job Offers (Priority: P2)
 
-### User Story 7 — Download an Adapted Resume (Priority: P3)
+As a user, I want job offers that match my resume and search criteria, enriched with an adapted resume, so that I can decide which roles to pursue.
 
-As an API client user, I want to download an adapted resume to a job offer, so that I can apply easily.
-
-**Why this priority**: Adapted resumes are a premium output that depends on job offers (US4/US5) and a stored resume (US1).
-
-**Independent Test**: Can be fully tested by uploading a resume, fetching job offers, then calling `GET /resumes/{user_email}/job_offer/{job_offer_id}` and verifying a pdf file is returned.
+**Independent Test**: Upload a resume and request offers with the required search parameters; verify each returned offer has the required fields and a score.
 
 **Acceptance Scenarios**:
 
-1. **Given** an authenticated user who has fetched job offers, **When** the user calls `GET /resumes/{user_email}/job_offer/{job_offer_id}` with no `user_prompt` query parameter, **Then** the backend returns the same adapted resume pdf file that was generated when the user requested job offers via `GET /job-offers`.
-2. **Given** an authenticated user who has fetched job offers, **When** the user calls `GET /resumes/{user_email}/job_offer/{job_offer_id}` with a `user_prompt` query parameter, **Then** the backend returns a new resume pdf file adapted to the job offer according to the user's prompt.
-3. **Given** an authenticated user, **When** the user calls the endpoint with a non-existing `job_offer_id`, **Then** the response is 404 Not Found.
-4. **Given** an authenticated user, **When** the user calls `GET /resumes/{another_user_email}/job_offer/{job_offer_id}` with another user's email, **Then** the response is 403 Forbidden.
-5. **Given** a non-authenticated user (invalid or expired JWT), **When** the user calls the endpoint, **Then** the response is 401 Unauthorized.
+1. **Given** an authenticated user with an uploaded resume, **When** they call `GET /job-offers` with `role_title`, `time_range`, and `use_cache=false`, **Then** the backend uses the LangGraph agent and returns matching offers with their adapted resumes.
+2. **Given** an authenticated user with an uploaded resume, **When** no offers match the requested criteria, **Then** the backend returns HTTP 200, status `SUCCESS`, and an empty list.
+3. **Given** an unauthenticated user, **When** they call `GET /job-offers`, **Then** the backend returns 401 Unauthorized.
+4. **Given** an authenticated user, **When** they omit `role_title` or `time_range`, **Then** the backend returns 400 Bad Request.
+5. **Given** an authenticated user with no uploaded resume, **When** they call `GET /job-offers`, **Then** the backend returns 404 Not Found and indicates that the resume is missing.
 
----
+### User Story 8 — Find Cached Job Offers (Priority: P2)
 
-### Edge Cases
+As a user, I want to retrieve matching job offers from the backend cache so that a cache hit does not require another agent request.
 
-- A user is considered authenticated only when the JWT is correctly verified against Keycloak (signature, issuer, audience) and has not expired; any other case (missing, malformed, invalid, or expired token) is a non-authenticated user → 401 Unauthorized.
-- What happens when the uploaded file is empty (0 bytes)? → 400 Bad Request.
-- What happens when the JWT is expired or has an invalid signature? → 401 Unauthorized.
-- What happens when the Keycloak server is unreachable during token validation? → 503 Service Unavailable.
-- What happens when the external agent (LangGraph) is unreachable or times out? → 503 Service Unavailable.
-- What happens when `time_range` is in an unrecognized format? → 400 Bad Request.
-- What happens when `min_score` is outside the valid range (e.g., negative or > 1)? → 400 Bad Request.
-- What happens when a user requests another user's resume by providing a different `user_email`? → 403 Forbidden (users may only access their own resources).
+**Independent Test**: Seed matching cached offers, configure the agent test double to fail if invoked, and call `GET /job-offers` with `use_cache=true`; verify the cached offers are returned and the agent is not called.
+
+**Acceptance Scenarios**:
+
+1. **Given** an authenticated user with an uploaded resume and matching cached offers, **When** they call `GET /job-offers` with `role_title`, `time_range`, and `use_cache=true`, **Then** the backend returns matching offers using the same response schema as an agent-backed request and does not invoke the agent.
+2. **Given** an authenticated user with an uploaded resume and no matching cached offers, **When** they call `GET /job-offers` with `use_cache=true`, **Then** the backend returns HTTP 200, status `SUCCESS`, and an empty list without invoking the agent.
+3. **Given** an unauthenticated user, **When** they call `GET /job-offers` with `use_cache=true`, **Then** the backend returns 401 Unauthorized.
+4. **Given** an authenticated user, **When** they omit `role_title` or `time_range` while requesting cached offers, **Then** the backend returns 400 Bad Request.
+5. **Given** an authenticated user with no uploaded resume, **When** they request cached offers, **Then** the backend returns 404 Not Found and indicates that the resume is missing.
+
+### User Story 9 — Download a Cover Letter (Priority: P3)
+
+As a user, I want a cover letter for a job offer so that I can use it when applying.
+
+**Independent Test**: With a stored resume and an existing offer, request a cover letter and verify that the multipart response contains a plain-text file.
+
+**Acceptance Scenarios**:
+
+1. **Given** an authenticated user with a resume and an existing job offer, **When** they call `GET /cover_letter` with `job_offer_id`, **Then** the backend returns a multipart/form-data response containing a plain-text cover-letter file.
+2. **Given** an authenticated user, **When** they request a nonexistent `job_offer_id`, **Then** the backend returns 404 Not Found.
+3. **Given** an authenticated user without an uploaded resume, **When** they request a cover letter, **Then** the backend returns 404 Not Found.
+4. **Given** an authenticated user, **When** they omit `job_offer_id`, **Then** the backend returns 400 Bad Request.
+5. **Given** an unauthenticated user, **When** they call `GET /cover_letter`, **Then** the backend returns 401 Unauthorized.
+6. **Given** an authenticated user, **When** they provide the optional `user_prompt`, **Then** the backend uses it as additional guidance when generating the cover letter.
+
+### User Story 10 — Download an Adapted Resume (Priority: P3)
+
+As a user, I want to download a resume adapted to a job offer so that I can apply for that role.
+
+**Independent Test**: Request an adapted resume for an existing offer and verify that the multipart response contains a PDF file; repeat with a prompt and verify the agent receives the prompt.
+
+**Acceptance Scenarios**:
+
+1. **Given** an authenticated user with an existing job offer, **When** they call `GET /resumes/{user-email}/job_offer/{job_offer_id}` without `user_prompt`, **Then** the backend returns a multipart/form-data response containing the PDF adapted resume already generated for that offer.
+2. **Given** an authenticated user with an existing job offer, **When** they call the endpoint with `user_prompt`, **Then** the backend generates and returns a multipart/form-data response containing a PDF adapted according to the prompt.
+3. **Given** an authenticated user, **When** they request a nonexistent `job_offer_id`, **Then** the backend returns 404 Not Found.
+4. **Given** an authenticated user, **When** they request another user's adapted resume, **Then** the backend returns 403 Forbidden.
+5. **Given** an unauthenticated user, **When** they call the endpoint, **Then** the backend returns 401 Unauthorized.
 
 ## Requirements *(mandatory)*
 
 ### Functional Requirements
 
 - **FR-001**: The backend MUST expose a RESTful API implemented with FastAPI.
-- **FR-002**: The backend MUST expose an OpenAPI specification endpoint at `GET /openapi`.
-- **FR-003**: The backend MUST use MongoDB to store and retrieve data, accessed via the Beanie ODM library.
-- **FR-004**: The backend MUST authenticate users via JWTs issued by Keycloak, verifying the token signature using Keycloak's public keys (JWKS endpoint).
-- **FR-005**: The backend MUST use the user's email address as the preferred user identifier, extracted from the validated JWT claims.
-- **FR-006**: The backend MUST integrate with an external agent via the LangGraph SDK to fetch job offers, evaluate job offers, create adapted resumes, and generate cover letters.
-- **FR-007**: `POST /resumes` MUST accept a resume file (markdown, docx, or pdf) via multipart/form-data with `UploadFile`, `Form`, and `File` from FastAPI, and store it for the authenticated user.
-- **FR-008**: `PUT /resumes` MUST replace an existing resume for the authenticated user, accepting the same formats and multipart approach as `POST /resumes`.
-- **FR-009**: `GET /resumes/{user_email}` MUST return the user's resume in pdf format via multipart/form-data.
-- **FR-010**: `GET /job-offers` MUST accept `role_search_string` (mandatory), `time_range` (mandatory), `use_cache` (optional boolean, default `false`), and `min_score` (optional) as query parameters, and return a list of qualified job offers matching the defined response schema; when no offers match, it MUST return a `SUCCESS` response with status 200 and an empty list.
-- **FR-011**: `GET /cover-letter` MUST accept `job_offer_id` (mandatory) and `user_prompt` (optional) as query parameters, and return a plain-text cover letter file via multipart/form-data.
-- **FR-012**: `GET /resumes/{user_email}/job_offer/{job_offer_id}` MUST return a resume adapted to the specified job offer in pdf format via multipart/form-data. Without the optional `user_prompt` query parameter, it MUST return the adapted resume already generated during the `GET /job-offers` flow; with `user_prompt`, it MUST return a newly adapted resume incorporating the prompt.
-- **FR-013**: All endpoints MUST be protected by Keycloak JWT authentication via a FastAPI dependency that extracts the `Authorization` header, verifies the token signature, and extracts user claims.
-- **FR-014**: The backend MUST use `python-jose[cryptography]` for JWT handling and `httpx` for communicating with the Keycloak server.
-- **FR-015**: Keycloak configuration MUST be defined via environment variables: `KEYCLOAK_URL`, `REALM`, `JWKS_URL`, and `EXPECTED_ISSUER`.
-- **FR-016**: Users MUST NOT be able to access resources belonging to other users (enforced by matching the JWT email claim to the requested `user_email`; mismatches return 403 Forbidden).
-- **FR-017**: `POST /resumes` MUST return 409 Conflict when the authenticated user already has an uploaded resume, regardless of whether the same or a different file is submitted; replacement MUST only happen via `PUT /resumes`.
-- **FR-018**: When `use_cache=false`, `GET /job-offers` MUST obtain job offers from the external AI agent and persist them (offers and per-user scores) so they can serve later cache reads. When `use_cache=true`, it MUST build the response from previously fetched (cached) data without invoking the agent.
+- **FR-002**: The backend MUST expose its OpenAPI specification at `GET /openapi`.
+- **FR-003**: The backend MUST use MongoDB for persistent data and Beanie to access it.
+- **FR-004**: The backend MUST authenticate requests with Keycloak-issued JWTs, verifying signature and expiration using Keycloak's public keys from its JWKS endpoint and validating the issuer against `EXPECTED_ISSUER`.
+- **FR-005**: The backend MUST use the validated JWT's email claim as the preferred user identifier.
+- **FR-006**: The backend MUST integrate with an external agent through the LangGraph SDK to fetch and evaluate job offers and create adapted resumes and cover letters.
+- **FR-007**: `POST /profile` MUST be protected and accept JSON fields `username` (required, immutable), `email` (required, immutable), `credit` (optional number), `resume` (optional string), and `resume_last_updated` (optional string).
+- **FR-008**: `PATCH /profile` MUST be protected and accept an optional numeric `credit` field to update the authenticated user's profile.
+- **FR-009**: `GET /profile` MUST be protected and return the authenticated user's profile as a JSON object.
+- **FR-010**: `POST /resumes` MUST be protected and accept an `UploadFile` named `file` and a `Form` field named `user_email`, using FastAPI's `File` and `Form` with multipart/form-data. It MUST accept Markdown, DOCX, or PDF files, reject empty and unsupported files with 400, and return 409 if that user already has a resume.
+- **FR-011**: `PUT /resumes` MUST be protected and accept the same multipart fields and formats as `POST /resumes`. It MUST replace the authenticated user's existing resume, return 404 if no resume exists, and leave the existing resume intact when the replacement file is invalid.
+- **FR-012**: Successful resume upload or replacement MUST update the profile's resume file name and last-updated time.
+- **FR-013**: `GET /resumes/{user-email}` MUST be protected, accept no query parameters, and return the authenticated user's resume in PDF format using a multipart/form-data response with the file as a part. A missing resume MUST return 404.
+- **FR-014**: `GET /job-offers` MUST be protected and require `role_title` and `time_range`; it MUST accept optional numeric `min_score` and optional boolean `use_cache`. It MUST return a list of offers with fields `job_offer_id` (string), `job_title` (string), `company` (string), `date` (string), `job_description` (string), `salaries_range` (string), `employees` (number), `score` (number), and `adapted_resume` (URL string). When `min_score` is supplied, offers below that score MUST be excluded.
+- **FR-015**: When `use_cache` is false or omitted, `GET /job-offers` MUST obtain offers from the LangGraph agent and make the resulting data available for later cache requests. When `use_cache` is true, it MUST use cached data without invoking the agent. No matching offers MUST produce HTTP 200, status `SUCCESS`, and an empty list.
+- **FR-016**: `GET /cover_letter` MUST be protected, require `job_offer_id`, accept optional `user_prompt`, and return a multipart/form-data response containing a plain-text file. A missing offer or resume MUST return 404; a missing required parameter MUST return 400.
+- **FR-017**: `GET /resumes/{user-email}/job_offer/{job_offer_id}` MUST be protected and return an adapted resume in PDF format using a multipart/form-data response with the file as a part. Without `user_prompt`, it MUST return the resume already generated for that offer; with `user_prompt`, it MUST generate a new adapted resume using the prompt.
+- **FR-018**: All endpoints in this specification MUST require authentication through a FastAPI dependency that extracts `Authorization: Bearer <token>`, verifies the token with Keycloak's public keys, and extracts user claims. Missing, malformed, invalid, or expired tokens MUST result in 401 Unauthorized.
+- **FR-019**: The backend MUST use `python-jose[cryptography]` for JWT handling and `httpx` to access Keycloak.
+- **FR-020**: Keycloak settings MUST be configurable through `KEYCLOAK_URL`, `REALM`, `JWKS_URL`, and `EXPECTED_ISSUER` environment variables. `JWKS_URL` and `EXPECTED_ISSUER` MUST be based on the configured URL and realm.
+- **FR-021**: A user MUST NOT access another user's profile, resume, or adapted resume. A mismatch between the authenticated email and the requested or submitted user email MUST return 403 Forbidden.
+- **FR-022**: Successful file downloads MUST return the requested file content rather than a JSON representation. Resume and adapted-resume downloads are PDFs, and cover-letter downloads are plain text; each MUST use the multipart/form-data response contract defined for that endpoint.
 
 ### Key Entities
 
-- **Resume**: Represents a user's uploaded resume. Key attributes: user identifier (email), file content, file format (markdown/docx/pdf), upload timestamp, last-updated timestamp.
-- **Job Offer**: Represents a job posting fetched and evaluated by the external agent. Key attributes: job_offer_id, job_title, company, date, job_description, salaries_range, employees, score, adapted_resume (URL).
-- **Cover Letter**: Represents a generated cover letter for a specific job offer. Key attributes: job_offer_id, user identifier, content (plain text), generation timestamp.
+- **Profile**: A user profile identified by email, with immutable username and email, optional credit, resume file name/content reference, and resume last-updated time.
+- **Resume**: A user's uploaded document, associated with the user's email and including its file name, supported format, stored content, and last-updated time.
+- **Job Offer**: An offer fetched and evaluated for a user, including its identifier, title, company, date, description, salary range, employee count, score, and adapted-resume URL or stored file reference.
+- **Adapted Resume**: A PDF resume associated with a user and job offer, generated by the agent and optionally regenerated from a user prompt.
+- **Cover Letter**: A plain-text document associated with a user and job offer, generated by the agent and optionally guided by a user prompt.
 
 ## Success Criteria *(mandatory)*
 
 ### Measurable Outcomes
 
-- **SC-001**: A user can upload a resume in any supported format and receive a success response within 5 seconds.
-- **SC-002**: A user can retrieve their stored resume and receive the file in pdf format within 3 seconds.
-- **SC-003**: A user can request job offers and receive a qualified list within 30 seconds (accounting for external agent latency).
-- **SC-004**: A user can request a cover letter for a specific job offer and receive the file within 15 seconds.
-- **SC-005**: A user can request an adapted resume for a specific job offer and receive the pdf within 15 seconds.
-- **SC-006**: All endpoints return 401 for unauthenticated requests, with 100% consistency.
-- **SC-007**: All endpoints return appropriate 400/404/409 error codes for invalid input, missing resources, and conflicts, respectively.
-- **SC-008**: The OpenAPI specification endpoint returns a valid OpenAPI document accessible at `GET /openapi`.
+- **SC-001**: All three profile endpoints accept only authenticated requests and create, update, and return the authenticated user's profile data as specified.
+- **SC-002**: Supported resume formats can be uploaded and replaced; unsupported or empty files return 400, duplicate initial uploads return 409, and replacement without an existing resume returns 404.
+- **SC-003**: Resume and adapted-resume downloads return multipart/form-data responses containing PDF files, while cover-letter downloads return multipart/form-data responses containing plain-text files.
+- **SC-004**: Job-offer responses include all nine required fields, and a request with no matching offers returns HTTP 200 with `SUCCESS` and an empty list.
+- **SC-005**: A `use_cache=true` request does not invoke the agent, including when there are no matching cached offers.
+- **SC-006**: Every listed endpoint rejects missing, invalid, and expired JWTs with HTTP 401.
+- **SC-007**: Requests for another user's resources are rejected with HTTP 403, and missing resources are reported with HTTP 404.
+- **SC-008**: `GET /openapi` returns a valid OpenAPI document describing the API.
 
 ## Assumptions
 
-- The Keycloak server is already deployed and configured with a realm and client for this backend.
-- The external LangGraph agent is a separate service accessible via the LangGraph SDK; its deployment and availability are outside the scope of this backend.
-- MongoDB is available and accessible from the backend; connection details are provided via environment variables.
-- The `time_range` query parameter format (e.g., "last_7_days", "last_30_days") will be defined during implementation planning.
-- The `score` field in job offers is a numeric value between 0 and 1 (inclusive), representing the agent's evaluation confidence.
-- File size limits for resume uploads will be defined during implementation planning (default: 10 MB).
+- Keycloak, MongoDB, and the LangGraph agent are provisioned separately and their connection settings are supplied through environment configuration.
+- `use_cache` defaults to `false` when omitted, consistent with the agent-backed default scenario.
+- The JWT email claim is authoritative; any supplied `user_email` or user email in a resource path must match it.
+- Resume file formats accepted for upload are Markdown, DOCX, and PDF. Resume-download endpoints return PDF as specified, regardless of the uploaded format.
+- The prompt does not prescribe a `time_range` vocabulary, a `min_score` range, file-size limits, or exact success status codes for profile mutations; these details remain implementation-level decisions unless separately specified.
