@@ -1,131 +1,84 @@
 # Phase 0 — Research and Decisions
 
-**Feature**: `001-job-seeker-api` | **Date**: 2026-11-02 | **Updated**: 2026-11-03
+**Feature**: `001-job-seeker-api` | **Date**: 2026-11-22
+**Inputs**: [spec.md](./spec.md), `/speckit-prompts/plan.md`, [README.md](../../README.md), and the project constitution.
 
-This document records every decision taken while planning, the rationale, and the alternatives considered. Inputs: [spec.md](./spec.md), `/speckit-prompts/plan.md`, `/speckit-prompts/specify.md`, `/README.md`, `/.specify/memory/constitution.md` (v2.0.0).
+## D1 — Python and package management
 
-## D1 — Package and environment management: uv
+- **Decision**: Python 3.12+ with uv, a root `pyproject.toml`, and a committed lockfile.
+- **Rationale**: The planning prompt explicitly selects uv and Python 3.12+; a single tool manages dependencies and reproducible commands.
+- **Alternatives**: pip/venv, Poetry, PDM.
 
-- **Decision**: Use `uv` with a root `pyproject.toml` for dependency management, locking (`uv.lock`), and running commands (`uv run ...`).
-- **Rationale**: Mandated by the technical stack in `/speckit-prompts/plan.md`; fast, reproducible, and replaces pip/venv/pip-tools with one tool.
-- **Alternatives**: plain pip + venv (described in README only as a minimal bootstrap), Poetry, PDM.
+## D2 — FastAPI structure and API version
 
-## D2 — JWT validation: python-jose + httpx with an in-memory JWKS cache
+- **Decision**: Follow the README `src/app` layout. Mount business routes below `/api/v1`; expose the generated OpenAPI document at `/api/v1/openapi`.
+- **Rationale**: Keeps the service versionable and complies with the documented repository structure.
+- **Alternatives**: Unversioned endpoints (rejected because the planning prompt requires a v1 API).
 
-- **Decision**: A FastAPI dependency (`app/api/deps.py`) uses `HTTPBearer` to extract the `Authorization: Bearer <token>` header. `app/core/security.py` fetches Keycloak's public keys from `JWKS_URL` via httpx, caches them in memory, and verifies signature, expiration, issuer, and audience with python-jose. The decoded claims (`sub` → userId, `email`) are injected into controllers.
-- **Rationale**: Exactly the pattern mandated by `/speckit-prompts/plan.md` and FR-014; caching avoids network latency per request.
-- **Details**:
-  - JWKS cache is refreshed on `kid` miss (unknown key id → refetch once, then fail) and treated as stale after a configurable TTL (default 1 h).
-  - Keycloak unreachable during validation → **503 Service Unavailable** (spec edge case).
-  - Expired/invalid token → **401 Unauthorized**.
-- **Alternatives**: PyJWT (equivalent; python-jose is mandated), `fastapi-keycloak` (heavier, pulls in an admin client we do not need).
+## D3 — Authentication and identity claims
 
-## D3 — Keycloak configuration via environment variables
+- **Decision**: A shared FastAPI dependency uses `HTTPBearer`; `security.py` fetches JWKS with httpx, caches keys in memory, and uses `python-jose[cryptography]` to validate signature, expiration, issuer (`ISSUER`), and audience (`EXPECTED_AUDIENCE`). Claims expose Keycloak `sub` as `userId` and `email` as the preferred user identifier.
+- **Rationale**: Matches the updated planning prompt. Identity fields supplied by clients must match the validated claims and cannot select another user's resources.
+- **Failure behavior**: Missing, malformed, invalid, expired, wrong-issuer, or wrong-audience tokens return 401. A JWKS retrieval outage returns 503; never treat an unverifiable token as authenticated.
+- **JWKS caching**: Cache keys in process to avoid a remote request per API call. Refresh once when a token's `kid` is not present; if the key is still unknown, reject the token.
+- **Alternatives**: Fetch keys on every request (unnecessary latency); third-party auth middleware (adds an abstraction not required by the project).
 
-- **Decision**: Settings (pydantic-settings, `app/core/config.py`) loaded from `.env`:
+## D4 — Configuration
 
-  ```text
-  KEYCLOAK_URL = "http://localhost:8080"
-  REALM = "my-company"
-  EXPECTED_ISSUER = f"{KEYCLOAK_URL}/realms/{REALM}"   # overridable
-  JWKS_URL = f"{EXPECTED_ISSUER}/protocol/openid-connect/certs"  # overridable
-  EXPECTED_AUDIENCE = "account"                         # overridable
-  MONGODB_URL = "mongodb://localhost:27017"
-  MONGODB_DB = "job_seeker"
-  STORAGE_ROOT = "resumes"
-  LANGGRAPH_URL = "http://localhost:2024"
-  LANGGRAPH_ASSISTANT_ID = "job_seeker"
-  MAX_UPLOAD_SIZE_MB = "10"
-  MIN_RESUME_SCORE = "0.5"
-  ```
+- **Decision**: Load settings centrally through pydantic-settings. Derive `ISSUER` from `KEYCLOAK_URL` and `REALM`, and derive `JWKS_URL` from `ISSUER`; allow explicit deployment overrides. Store only placeholders in `.env.example`.
+- **Required settings**: Keycloak URL/realm/issuer/JWKS/audience, MongoDB URL/database, file storage root, LangGraph URL/assistant ID, and `MIN_RESUME_SCORE` defaulting to `0.5`.
+- **Alternatives**: Hard-code endpoints or commit environment secrets (rejected).
 
-- **Rationale**: FR-015 names `KEYCLOAK_URL`, `REALM`, `JWKS_URL`, `EXPECTED_ISSUER`; `/speckit-prompts/plan.md` uses `ISSUER`. `EXPECTED_ISSUER` (spec naming) wins; both URLs are derivable but overridable for deployments where the external issuer URL differs from the internal fetch URL. `MIN_RESUME_SCORE` (default `0.5`) provides the default `min_score` for `GET /job-offers` when the query parameter is omitted (updated plan notes).
-- **Alternatives**: hard-coding derived URLs only (rejected: container deployments often split internal/external URLs).
+## D5 — MongoDB and Beanie collections
 
-## D4 — MongoDB access: Beanie ODM
+- **Decision**: Initialize asynchronous Beanie documents at application startup. Use separate `profiles`, `resumes`, and `jobs` collections.
+  - `profiles` is keyed by Keycloak `userId` and stores `email` and optional `credit`.
+  - `resumes` is keyed by `email` and stores the PDF file name in `resume` and an ISO-8601 UTC `last_updated`.
+  - `jobs` stores offers per email, including UUID offer id, query fields, agent response fields, score, ZIP-compressed description, adapted-resume URL, and discovery timestamp.
+- **Rationale**: Collection names and field ownership follow the updated planning prompt. Resume bytes are stored on the file system, not duplicated in MongoDB.
+- **Alternatives**: Put all user/resume data in a single collection (rejected: prompt specifies profile and resume collections); MongoDB GridFS (rejected: prompt specifies local files).
 
-- **Decision**: Beanie (async, over Motor) with two `Document` classes — `Resume` (collection `resumes`) and `Job` (collection `jobs`) — registered via `init_beanie` at app startup; indexes declared in the document `Settings` and created by Beanie. The `Resume` repository class handles CRUD for both collections, as mandated by the notes.
-- **Rationale**: Mandated by the stack (FR-003); async fits FastAPI; document models keep persistence details out of services (Constitution III).
-- **Alternatives**: raw Motor/PyMongo (more boilerplate, weaker contracts), SQL + Alembic (rejected by the stack decision; `migrations/` stays reserved).
+## D6 — Local files and conversion
 
-## D5 — Resume metadata lives in the `resumes` collection
+- **Decision**: Implement `Local_File` for byte-oriented read/write/delete operations. Store original resumes as PDFs under `STORAGE_ROOT/{email-with-@-replaced}/`. Implement `PDF_Conversor` with DOCX-to-PDF, PDF-to-Markdown, and Markdown-to-PDF conversions.
+- **Conversion tools**: LibreOffice headless for DOCX-to-PDF, PyMuPDF4LLM for PDF-to-Markdown, and `markdown` plus WeasyPrint for Markdown-to-PDF.
+- **Rationale**: Converts all accepted uploads to the PDF form required by download endpoints and provides Markdown inputs for the LangGraph agent.
+- **Replacement invariant**: Validate and convert the incoming file before removing/replacing the previous PDF; update MongoDB metadata only after the new file is safely written.
+- **Alternatives**: Store files in MongoDB/GridFS or use a cloud object store (not in the requested stack).
 
-- **Decision**: The `Resume` repository class performs CRUD on the **`resumes`** collection, as mandated by the notes: the collection is named after the resource it represents (resumes, handled at the `/resumes` endpoint). Its schema carries `userId`, `email`, `resume` (stored file name, empty string initially), and `last_updated` (ISO-8601 UTC timestamp). A `resumes` document is upserted on first resume upload.
-- **Rationale**: Naming the collection after the resource it represents keeps the data model consistent with the API surface (`/resumes` endpoints).
-- **Alternatives**: a `users` collection (rejected: the collection stores resume metadata keyed by user identity, so `resumes` is the consistent name).
+## D7 — Job search validation and time range
 
-## D6 — File-system layout
+- **Decision**: Require `role_search_string`, `location`, and `time_range`. Accept letters and spaces for role search; accept free text for location; match time range against `^\d{2}[DH]$`. `D` denotes days and `H` hours. `min_score` is a float in `[0, 1]`, defaulting to `MIN_RESUME_SCORE=0.5`; `use_cache` defaults to false.
+- **Time helper**: `get_time_stamp(time_range: str) -> str` converts the interval to seconds, subtracts it from current UTC time, and returns a UTC-formatted timestamp for cache cutoff comparisons.
+- **Rationale**: These names, validation rules, and defaults are specified in the updated planning prompt and now reflected in the spec.
+- **Alternatives**: `role_title`, named ranges such as `last_7_days`, or an unconstrained score (superseded by the updated prompt).
 
-- **Decision**: Root folder `resumes/` (configurable via `STORAGE_ROOT`, default `resumes`). Each user gets a folder named after their email with `@` replaced by `-`. Paths:
-  - Original resume: `resumes/{user-folder}/{file-name}` — always stored as `.pdf` (docx/md converted on upload).
-  - Adapted resume: `resumes/{user-folder}/{role_title}_{company}.pdf`.
-- **Rationale**: Mandated by the notes: the "File System implementation" section defines the `/resumes/` root and every endpoint section works on `/resumes/{user-email}/...` paths, consistent with the `/resumes` API resource. Keeping the root configurable keeps test/temp storage trivial. The `@` → `-` sanitization rule is applied as specified.
-- **Alternatives**: MongoDB GridFS (rejected: stack mandates file system).
+## D8 — Agent integration and offer caching
 
-## D7 — File conversion stack (`PDF_Conversor`)
+- **Decision**: Wrap `langgraph-sdk` in a single `agent_client.py`. Services pass resume Markdown, role search, location, time range/minimum score, job description, and optional user guidance as appropriate. Exact graph-specific input/output keys remain for the implementation tasks.
+- **Fresh-fetch flow**: Load the user's resume PDF, convert to Markdown, call the agent, convert adapted resume Markdown to PDF, compress descriptions, persist normalized jobs, then build the response through the cache query path.
+- **Cache flow**: When `use_cache=true`, do not call the agent. Query `jobs` for matching owner, role search, location, and time window; apply the minimum score filter.
+- **Offer IDs**: Generate a UUID for each persisted result and include it in the API response so cover-letter and adapted-resume requests can resolve the offer.
+- **Alternatives**: Return raw agent responses (rejected: persisted cache and normalized response are required); call the agent on cache misses (rejected: cache mode must avoid agent calls).
 
-- **Decision**:
-  - `docx_to_pdf`: LibreOffice headless (`soffice --headless --convert-to pdf`) via subprocess — system dependency documented in quickstart.
-  - `pdf_to_markdown`: `pymupdf4llm` (PyMuPDF) — pure wheel, good structure extraction.
-  - `markdown_to_pdf`: `markdown` (md → HTML) + `weasyprint` (HTML → PDF).
-- **Rationale**: All three are Linux-server friendly and pip-installable (except the LibreOffice binary); no Microsoft Word dependency.
-- **Alternatives**: `docx2pdf` (requires Word/LibreOffice anyway, thinner control), `pandoc` (extra binary, heavier), `md2pdf`/`fpdf2` (weaker styling). Conversion failures surface as 500 with a logged cause.
+## D9 — Request/response contracts
 
-## D8 — `time_range` format and query validation
+- **Decision**: JSON endpoints use a `SUCCESS` envelope and errors use `FAILURE` plus `detail` and the matching HTTP status. File endpoints return multipart/form-data with a status part and a file part. Job descriptions are ZIP-compressed for storage and base64-encoded in the JSON offer representation.
+- **Rationale**: The updated planning prompt requires status envelopes and multipart file returns; JSON cannot directly carry BSON binary data.
+- **Alternatives**: Bare JSON lists or RFC 7807 problem responses (rejected because they conflict with the prompt's envelope).
 
-- **Decision**: `time_range` matches `^\d{2}[DH]$` (e.g., `03D` = last 3 days, `12H` = last 12 hours), validated with a Pydantic pattern. `role_search_string` must be alphabetic (letters and spaces, no digits): pattern `^[A-Za-z][A-Za-z ]*$`. `location` is a mandatory free-text string with no format rules. `min_score` is a float in `[0, 1]`, optional, defaulting to the `MIN_RESUME_SCORE` environment variable (0.5) when omitted; it is fed to the AI agent on fresh fetches and applied as a filter on cache reads. `use_cache` is a boolean query parameter (accepts `true`/`false`), optional, defaulting to `false`. `job_offer_id` must be a UUID. Validation failures → **400 Bad Request**.
-- **Rationale**: Formats mandated by `/speckit-prompts/plan.md`; resolves the spec's open `time_range` assumption. The notes renamed the role query parameter from `role_title` (spec wording) to `role_search_string`; the contract uses `role_search_string` and the spec's FR-010 should be read with that name. The updated notes also add the mandatory `location` parameter and the `MIN_RESUME_SCORE` default for `min_score`; the spec's FR-010 should be read with those additions.
-- **Alternatives**: enum values like `last_7_days` (mentioned in spec assumptions, superseded by the plan notes).
+## D10 — File metadata and ownership
 
-## D8b — `get_time_stamp` helper
+- **Decision**: The `profiles` collection owns stable profile data (`userId`, email, credit). The `resumes` collection owns resume metadata (`email`, file name, last-updated time); resume uploads do not add resume metadata fields to the profile document. The JWT email is authoritative for file paths and job ownership.
+- **Rationale**: Aligns the updated spec with the updated planning prompt and separates profile identity from resume state.
 
-- **Decision**: A shared helper `get_time_stamp(time_range: str) -> str` converts a `^\d{2}[DH]$` value into seconds, subtracts them from the current Unix timestamp, and returns the result as a UTC-formatted string. Used by the job-offer service to compute the cache cutoff and to feed the agent the delta time range.
-- **Rationale**: Mandated verbatim by the notes' "Common classes and functions" section.
-- **Alternatives**: inlining the computation in the service (rejected: mandated as a shared function, and unit-testable in isolation).
+## D11 — Error handling
 
-## D9 — Response envelope and error model
+- **Decision**: Use consistent HTTP errors: 400 invalid request, 401 authentication failure, 403 ownership mismatch, 404 missing resource, 409 duplicate initial upload, 500 MongoDB/filesystem inconsistency, and 503 Keycloak or agent unavailable.
+- **Rationale**: Implements specified scenario outcomes and makes infrastructure failures explicit.
 
-- **Decision**: JSON success responses carry `status: "SUCCESS"` plus payload; errors carry `status: "FAILURE"` plus `detail`, returned with the proper HTTP status code via a consistent `HTTPException` handler. File downloads return the file as a `multipart/form-data` response part (per spec) with the success status in a companion part. Status-code matrix per endpoint follows the spec acceptance scenarios: 200 / 400 / 401 / 403 / 404 / 409 / 500 / 503.
-- **Rationale**: Envelope mandated by the notes; 403 for cross-user access and 503 for Keycloak/agent outages come from the spec edge cases and FR-016.
-- **Alternatives**: RFC 7807 problem+json (rejected: contradicts the mandated envelope).
+## D12 — Tests
 
-## D10 — Identity comes from the JWT only
-
-- **Decision**: `POST/PUT /resumes` accept only the file (`UploadFile` via multipart/form-data). No `user_identifier` form field is accepted (the snippet in `/speckit-prompts/specify.md` is superseded). For `GET /resumes/{user_email}` and `GET /resumes/{user_email}/job_offer/{job_offer_id}`, the path value must equal the JWT email claim, otherwise **403 Forbidden**.
-- **Rationale**: FR-005 and FR-016; prevents identifier spoofing.
-- **Alternatives**: trusting a form/path identifier (rejected: violates FR-016).
-
-## D11 — LangGraph agent integration
-
-- **Decision**: A single `agent_client.py` wraps `langgraph-sdk` (`get_client(url=LANGGRAPH_URL)`), creating a thread per request and invoking the configured assistant. Three operations: `fetch_job_offers(resume_markdown, role_search_string, location, time_range, min_score)`, `generate_cover_letter(resume_markdown, job_description, user_prompt?)`, `adapt_resume(resume_markdown, job_description, user_prompt?)`. Agent unreachable/timeout → **503**. The job-offer fetch feeds the agent the delta time range, the user's resume in markdown, `role_search_string`, `location`, and `min_score`; the agent's returned offers include `location` and `presence` per the assumed schema in the notes. Exact graph inputs/outputs are finalized in the tasks phase.
-- **Rationale**: FR-006; isolating the SDK behind one client keeps services testable (stubbed in unit tests, mocked in integration tests).
-- **Alternatives**: direct HTTP calls to the agent server (rejected: stack mandates the SDK).
-
-## D12 — Job-offer persistence, cache flow, and response mapping
-
-- **Decision**: The `jobs` collection is per-user and self-sufficient (no `jobs_scored` collection): each document stores `job_offer_id` (UUID generated at creation), `user_email`, `role_search_string`, `role_title`, `company`, `location`, `presence` (`on-site` | `hybrid` | `remote` | `unknown`), `published_date`, zip-compressed `description` (BinData), `employees`, `salary_range`, `score`, `adapted_resume` (download URL), and `time_stamp` (when the offer was found, UTC).
-  - `get_job_offers_from_cache(user_email, role_search_string, location, time_range)`: queries `jobs` for the user + search string + location with `time_stamp >= get_time_stamp(time_range)`, applying the `min_score` filter (which defaults to `MIN_RESUME_SCORE` when the query parameter is omitted).
-  - `get_job_offers_from_ai_agent(user_email, role_search_string, location, time_range, min_score)`: loads the user's resume, converts it to markdown, feeds the agent (delta time range + resume markdown + `role_search_string` + `location` + `min_score`) via the LangGraph SDK, then for each returned offer: converts `adapted_resume` (markdown bytes) to PDF and stores it per D6, generates its download URL, zip-compresses `description`, and inserts a `jobs` document (including `location` and `presence`).
-  - The service (`user_email`, `role_search_string`, `time_range`, `location`, `min_score`, `use_cache`) first reads the user's `resumes` document and returns 404 when its `resume` property is empty. It always returns via `get_job_offers_from_cache` — directly when `use_cache=true`, and after the agent fetch (which populates `jobs`) when `use_cache=false` — so the response is uniformly sourced from MongoDB. The compressed description is returned as base64 (`format: binary` in the contract). Response items include `location` and `presence`.
-- **Rationale**: Matches the mandated merged schema and the cache/AI-agent flow; base64 keeps the response valid JSON while preserving the binary payload.
-- **Alternatives**: separate `jobs_scored` collection (superseded: the notes merged score into `jobs`), returning agent results directly (rejected: the notes mandate returning from the cache read).
-
-## D13 — Adapted-resume endpoint (US7) design
-
-- **Decision**: `GET /resumes/{user_email}/job_offer/{job_offer_id}` is implemented in the resumes endpoint module. The controller verifies the JWT and that the path email matches the JWT email claim (403 otherwise), and accepts the optional `prompt` query parameter. The service: looks up the job in `jobs` (404 if missing), looks up the resume file name in `resumes` (404 if missing), and loads the resume file (500 if missing on disk). If `prompt` is missing or empty → return the adapted-resume PDF **pointed to by the job document's `adapted_resume` property**, read from the file system; if that file is missing → 500 Internal Server Error advising the client to generate a new adapted resume with a specific prompt. If `prompt` is not empty → convert the resume PDF to markdown, call the agent with resume markdown + job description + prompt, convert the returned markdown to PDF, and return it.
-- **Rationale**: Fully specified by the notes; reusing the stored adapted-resume artifact avoids needless agent calls and latency (SC-005). The notes name the query parameter `prompt`; the spec's FR-012 calls it `user_prompt` — the contract exposes `user_prompt` (spec naming) and the spec should be read with that name.
-- **Alternatives**: returning the original resume PDF when no prompt is given (rejected: the notes explicitly resolve to the job's `adapted_resume` file); always regenerate (rejected: slower, costs agent calls, and the job-offers flow already stores the adapted PDF).
-
-## D14 — Testing strategy
-
-- **Decision**: pytest + pytest-asyncio.
-  - **Unit tests** (`src/tests/unit/`): controllers with stubbed services and stubbed auth dependency; services with stubbed `Local_File`/`PDF_Conversor`/agent client/repositories.
-  - **Integration tests** (`src/tests/integration/`): httpx `AsyncClient` against the FastAPI app; MongoDB via Testcontainers (`testcontainers-python`); Keycloak JWKS mocked (httpx mock / respx) with locally signed test JWTs; LangGraph agent mocked at `agent_client` boundary.
-- **Rationale**: Constitution IV and the notes' Tests section.
-- **Alternatives**: `mongomock` (rejected for integration fidelity — Testcontainers runs real MongoDB).
-
-## D15 — OpenAPI endpoint
-
-- **Decision**: FastAPI is configured with `openapi_url="/api/v1/openapi"` so `GET /api/v1/openapi` returns the generated OpenAPI document; interactive docs stay at `/docs`. `contracts/openapi.yaml` is the design-time contract the implementation must match.
-- **Rationale**: FR-002/SC-008 require `GET /openapi`; the versioned prefix follows the README's `/api/v1` decision.
-- **Alternatives**: default `/openapi.json` (kept disabled in favor of the spec'd path).
+- **Decision**: Use pytest and pytest-asyncio. Unit tests stub services, repositories, file/conversion helpers, and the auth dependency. Integration tests exercise API routes with Testcontainers MongoDB and mocked Keycloak JWKS/LangGraph calls.
+- **Rationale**: Required by Constitution IV and the planning prompt.
+- **Alternatives**: Mock MongoDB for integration tests (rejected: Testcontainers exercises real MongoDB/Beanie behavior).

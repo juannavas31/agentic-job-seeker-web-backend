@@ -1,131 +1,134 @@
 # Phase 1 — Quickstart and Validation
 
-**Feature**: `001-job-seeker-api` | **Date**: 2026-11-02 | **Updated**: 2026-11-03
+**Feature**: `001-job-seeker-api` | **Date**: 2026-11-22
 
 ## Prerequisites
 
 - Python 3.12+ and [uv](https://docs.astral.sh/uv/)
-- MongoDB 6+ (e.g. `docker run -d -p 27017:27017 mongo:7`)
-- Keycloak with a configured realm and client (for real JWTs)
-- LibreOffice (`soffice`) on the PATH — required for `.docx` → PDF conversion
-- A running LangGraph agent server reachable at `LANGGRAPH_URL`
+- MongoDB
+- Keycloak realm configured for this API
+- LibreOffice (`soffice`) available for DOCX-to-PDF conversion
+- LangGraph agent server reachable at `LANGGRAPH_URL`
+- Docker for Testcontainers integration tests
 
 ## Setup
 
 ```bash
-uv sync                      # creates .venv and installs locked dependencies
-cp .env.example .env         # fill in real values; .env is git-ignored
+uv sync
+cp .env.example .env
 ```
 
-Environment variables (see [research.md](./research.md) D3):
+Configure `.env` with local service endpoints and non-production credentials. Do not commit `.env`; `.env.example` contains placeholders.
 
 | Variable | Example | Notes |
 |---|---|---|
 | `KEYCLOAK_URL` | `http://localhost:8080` | Keycloak base URL |
-| `REALM` | `my-company` | Keycloak realm |
-| `EXPECTED_ISSUER` | derived: `{KEYCLOAK_URL}/realms/{REALM}` | overridable |
-| `JWKS_URL` | derived: `{EXPECTED_ISSUER}/protocol/openid-connect/certs` | overridable |
-| `EXPECTED_AUDIENCE` | `account` | JWT `aud` claim |
-| `MONGODB_URL` | `mongodb://localhost:27017` | |
-| `MONGODB_DB` | `job_seeker` | |
-| `STORAGE_ROOT` | `resumes` | file-system root for user files |
-| `LANGGRAPH_URL` | `http://localhost:2024` | agent server |
-| `LANGGRAPH_ASSISTANT_ID` | `job_seeker` | agent assistant/graph id |
-| `MAX_UPLOAD_SIZE_MB` | `10` | upload limit |
-| `MIN_RESUME_SCORE` | `0.5` | default `min_score` for `GET /job-offers` |
+| `REALM` | `my-company` | Realm name |
+| `ISSUER` | `{KEYCLOAK_URL}/realms/{REALM}` | Expected JWT issuer |
+| `JWKS_URL` | `{ISSUER}/protocol/openid-connect/certs` | Public key endpoint |
+| `EXPECTED_AUDIENCE` | `account` | Expected JWT audience |
+| `MONGODB_URL` | `mongodb://localhost:27017` | MongoDB connection |
+| `MONGODB_DB` | `job_seeker` | Database name |
+| `STORAGE_ROOT` | `resumes` | Local file root |
+| `LANGGRAPH_URL` | `http://localhost:2024` | LangGraph server |
+| `LANGGRAPH_ASSISTANT_ID` | `job_seeker` | Assistant/graph id |
+| `MIN_RESUME_SCORE` | `0.5` | Default minimum job-offer score |
 
 ## Run
 
+From the repository root:
+
 ```bash
-cd src
-uv run uvicorn app.main:app --reload
+uv run uvicorn app.main:app --app-dir src --reload
 ```
 
 - API base: `http://127.0.0.1:8000/api/v1`
-- OpenAPI document: `http://127.0.0.1:8000/api/v1/openapi` (SC-008)
+- OpenAPI document: `http://127.0.0.1:8000/api/v1/openapi`
 - Interactive docs: `http://127.0.0.1:8000/docs`
 
 ## Test
 
+From the repository root:
+
 ```bash
-uv run pytest src/tests/unit          # fast, stubbed dependencies
-uv run pytest src/tests/integration   # Testcontainers MongoDB, mocked Keycloak/agent
+uv run pytest src/tests/unit
+uv run pytest src/tests/integration
 ```
 
-Integration tests require Docker (Testcontainers starts a throwaway MongoDB).
+Integration tests require Docker; Testcontainers starts a temporary MongoDB instance. Keycloak and LangGraph are mocked at their HTTP/client boundaries.
 
-## Validation flows (per user story)
+## Validation flows
 
-Obtain a JWT from Keycloak (password grant or token exchange) and export it:
+Use an authorized Keycloak test token. Do not put a real token in source control or shared logs.
 
 ```bash
-export TOKEN="<keycloak-jwt>"
+export TOKEN="<test-jwt>"
 export EMAIL="<jwt-email-claim>"
+export USER_ID="<jwt-sub-claim>"
 export BASE="http://127.0.0.1:8000/api/v1"
 ```
 
-### US1 — Upload a resume
+### Profile
 
 ```bash
-curl -X POST "$BASE/resumes" -H "Authorization: Bearer $TOKEN" \
-  -F "file=@resume.pdf"                       # → 200 {"status":"SUCCESS", ...}
-curl -X POST "$BASE/resumes" -F "file=@resume.pdf"   # no token → 401
-curl -X POST "$BASE/resumes" -H "Authorization: Bearer $TOKEN" \
-  -F "file=@notes.txt"                        # → 400 (unsupported format)
-curl -X POST "$BASE/resumes" -H "Authorization: Bearer $TOKEN" \
-  -F "file=@resume.pdf"                       # again → 409
+curl -X POST "$BASE/profile" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"userId\":\"$USER_ID\",\"email\":\"$EMAIL\",\"credit\":0}"
+curl "$BASE/profile" -H "Authorization: Bearer $TOKEN"
+curl -X PATCH "$BASE/profile" -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" -d '{"credit":5}'
 ```
 
-### US2 — Replace a resume
+### Resume upload, replacement, and download
 
 ```bash
+curl -X POST "$BASE/resumes" -H "Authorization: Bearer $TOKEN" \
+  -F "user_email=$EMAIL" -F "file=@resume.pdf"
+# A second initial upload returns 409.
 curl -X PUT "$BASE/resumes" -H "Authorization: Bearer $TOKEN" \
-  -F "file=@resume_v2.md"                     # → 200, stored as PDF
-# with no prior upload → 404
+  -F "user_email=$EMAIL" -F "file=@resume_v2.md"
+curl "$BASE/resumes/$EMAIL" -H "Authorization: Bearer $TOKEN" -o resume-response.multipart
 ```
 
-### US3 — Download own resume
+### Job offers
+
+`time_range` is two digits followed by `D` or `H`, such as `03D` or `12H`.
 
 ```bash
-curl "$BASE/resumes/$EMAIL" -H "Authorization: Bearer $TOKEN" -OJ   # → 200 PDF
-curl "$BASE/resumes/other@example.com" -H "Authorization: Bearer $TOKEN"  # → 403
-# with no prior upload → 404
+curl --get "$BASE/job-offers" \
+  -H "Authorization: Bearer $TOKEN" \
+  --data-urlencode "role_search_string=software engineer" \
+  --data-urlencode "location=Barcelona" \
+  --data-urlencode "time_range=03D" \
+  --data-urlencode "min_score=0.6" \
+  --data-urlencode "use_cache=false"
+curl --get "$BASE/job-offers" \
+  -H "Authorization: Bearer $TOKEN" \
+  --data-urlencode "role_search_string=software engineer" \
+  --data-urlencode "location=Barcelona" \
+  --data-urlencode "time_range=03D" \
+  --data-urlencode "use_cache=true"
 ```
 
-### US4 / US5 — Get qualified job offers (fresh from the AI agent / from cache)
+Omitting `min_score` uses `MIN_RESUME_SCORE`. A cache request must not invoke the agent.
+
+### Cover letter and adapted resume
 
 ```bash
-curl "$BASE/job-offers?role_search_string=software%20engineer&location=Barcelona&time_range=03D&min_score=0.6&use_cache=false" \
-  -H "Authorization: Bearer $TOKEN"           # → 200 {"status":"SUCCESS","job_offers":[...]} (agent fetch)
-curl "$BASE/job-offers?role_search_string=software%20engineer&location=Barcelona&time_range=03D&use_cache=true" \
-  -H "Authorization: Bearer $TOKEN"           # → 200 built from cached data, no agent call
-curl "$BASE/job-offers?time_range=03D" -H "Authorization: Bearer $TOKEN"   # → 400 (missing role_search_string and location)
-curl "$BASE/job-offers?role_search_string=dev&location=Barcelona&time_range=7days" -H "Authorization: Bearer $TOKEN"  # → 400 (bad time_range)
-# omitting min_score → defaults to MIN_RESUME_SCORE (0.5)
-# with no prior upload → 404; agent down (use_cache=false) → 503
+curl "$BASE/cover-letter?job_offer_id=<uuid>&user_prompt=concise" \
+  -H "Authorization: Bearer $TOKEN" -o cover-letter-response.multipart
+curl "$BASE/resumes/$EMAIL/job-offer/<uuid>" \
+  -H "Authorization: Bearer $TOKEN" -o adapted-resume-response.multipart
+curl "$BASE/resumes/$EMAIL/job-offer/<uuid>?prompt=emphasize%20Python" \
+  -H "Authorization: Bearer $TOKEN" -o adapted-resume-response.multipart
 ```
 
-### US6 — Download a cover letter
+These commands save the multipart response body. Extract the `file` part to obtain the PDF or plain-text document.
 
-```bash
-curl "$BASE/cover-letter?job_offer_id=<uuid>" -H "Authorization: Bearer $TOKEN" -OJ  # → 200 text file
-curl "$BASE/cover-letter" -H "Authorization: Bearer $TOKEN"             # → 400
-curl "$BASE/cover-letter?job_offer_id=<unknown-uuid>" -H "Authorization: Bearer $TOKEN"  # → 404
-```
+## Definition of done
 
-### US7 — Download an adapted resume
-
-```bash
-curl "$BASE/resumes/$EMAIL/job_offer/<uuid>" -H "Authorization: ******" -OJ   # → 200 PDF (stored adapted resume)
-curl "$BASE/resumes/$EMAIL/job_offer/<uuid>?user_prompt=emphasize%20python" \
-  -H "Authorization: ******" -OJ       # → 200 regenerated PDF
-curl "$BASE/resumes/$EMAIL/job_offer/<unknown-uuid>" -H "Authorization: ******"  # → 404
-curl "$BASE/resumes/other@example.com/job_offer/<uuid>" -H "Authorization: ******"  # → 403
-# stored adapted-resume file missing on disk → 500 (regenerate with user_prompt)
-```
-
-## Definition of done (per constitution)
-
-- All unit and integration tests pass.
-- Every endpoint returns 401 without a token and the spec'd 400/403/404/409/503 codes (SC-006, SC-007).
-- `GET /api/v1/openapi` returns a valid OpenAPI document matching `contracts/openapi.yaml`.
+- Unit and integration tests pass.
+- Protected routes enforce JWT authentication and ownership.
+- Resume conflict/format/resource errors and job query validation match the spec.
+- `GET /api/v1/openapi` returns the document matching `contracts/openapi.yaml`.

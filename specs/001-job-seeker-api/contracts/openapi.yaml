@@ -3,23 +3,95 @@ info:
   title: Job Seeker Backend API
   version: 1.0.0
   description: >-
-    REST API for the agentic job seeker backend. All endpoints (except the
-    OpenAPI document itself) require a Keycloak-issued Bearer JWT. The user's
-    email claim is the user identifier. JSON responses use a status envelope:
-    "SUCCESS" with payload, or "FAILURE" with a detail message.
+    Versioned REST API for profiles, resumes, qualified job offers, cover
+    letters, and adapted resumes. Business endpoints require a Keycloak Bearer
+    JWT. JSON responses use SUCCESS/FAILURE status envelopes.
 servers:
   - url: /api/v1
 tags:
+  - name: profiles
   - name: resumes
   - name: job-offers
   - name: cover-letters
   - name: meta
 
 paths:
+  /profile:
+    post:
+      tags: [profiles]
+      summary: Create the authenticated user's profile
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProfileCreate"
+      responses:
+        "200":
+          description: Profile created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProfileEnvelope"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    patch:
+      tags: [profiles]
+      summary: Update the authenticated user's profile credit
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProfilePatch"
+      responses:
+        "200":
+          description: Profile updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProfileEnvelope"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+    get:
+      tags: [profiles]
+      summary: Get the authenticated user's profile
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Profile retrieved
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProfileEnvelope"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/Unavailable"
+
   /resumes:
     post:
       tags: [resumes]
-      summary: Upload a resume for the first time (US1)
+      summary: Upload a resume for the first time
       security:
         - bearerAuth: []
       requestBody:
@@ -27,47 +99,27 @@ paths:
         content:
           multipart/form-data:
             schema:
-              type: object
-              required: [file]
-              properties:
-                file:
-                  type: string
-                  format: binary
-                  description: Resume file (.pdf, .docx, or .md), max 10 MB
+              $ref: "#/components/schemas/ResumeUpload"
       responses:
         "200":
           description: Resume stored
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ResumeStored"
+                $ref: "#/components/schemas/OperationSuccess"
         "400":
-          description: Missing/empty file or unsupported format
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/BadRequest"
         "401":
-          description: Missing, expired, or invalid JWT
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "409":
-          description: A resume already exists for this user
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/Conflict"
         "503":
-          description: Keycloak unreachable during token validation
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/Unavailable"
     put:
       tags: [resumes]
-      summary: Replace the existing resume (US2)
+      summary: Replace the existing resume
       security:
         - bearerAuth: []
       requestBody:
@@ -75,190 +127,90 @@ paths:
         content:
           multipart/form-data:
             schema:
-              type: object
-              required: [file]
-              properties:
-                file:
-                  type: string
-                  format: binary
-                  description: New resume file (.pdf, .docx, or .md), max 10 MB
+              $ref: "#/components/schemas/ResumeUpload"
       responses:
         "200":
           description: Resume replaced
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ResumeStored"
+                $ref: "#/components/schemas/OperationSuccess"
         "400":
-          description: Missing/empty file or unsupported format
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/BadRequest"
         "401":
-          description: Missing, expired, or invalid JWT
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
-          description: No previously uploaded resume for this user
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/NotFound"
         "503":
-          description: Keycloak unreachable during token validation
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/Unavailable"
 
   /resumes/{user_email}:
     get:
       tags: [resumes]
-      summary: Download the user's own resume as PDF (US3)
+      summary: Download the user's own resume as PDF
       security:
         - bearerAuth: []
       parameters:
-        - name: user_email
-          in: path
-          required: true
-          schema:
-            type: string
-            format: email
-          description: Must match the email claim of the JWT
+        - $ref: "#/components/parameters/UserEmail"
       responses:
         "200":
-          description: Resume PDF file
+          description: Resume file
           content:
             multipart/form-data:
               schema:
-                type: object
-                properties:
-                  status:
-                    type: string
-                    enum: [SUCCESS]
-                  file:
-                    type: string
-                    format: binary
-                    description: application/pdf content
+                $ref: "#/components/schemas/PdfFileResponse"
         "401":
-          description: Missing, expired, or invalid JWT
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
-          description: user_email does not match the JWT email claim
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/Forbidden"
         "404":
-          description: No resume uploaded for this user
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/NotFound"
         "500":
-          description: Metadata/file-system inconsistency
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/InternalError"
         "503":
-          description: Keycloak unreachable during token validation
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/Unavailable"
 
-  /resumes/{user_email}/job_offer/{job_offer_id}:
+  /resumes/{user_email}/job-offer/{job_offer_id}:
     get:
       tags: [resumes]
-      summary: Download (or regenerate) a resume adapted to a job offer (US7)
+      summary: Download or regenerate an adapted resume
       security:
         - bearerAuth: []
       parameters:
-        - name: user_email
-          in: path
-          required: true
-          schema:
-            type: string
-            format: email
-          description: Must match the email claim of the JWT
-        - name: job_offer_id
-          in: path
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - name: user_prompt
+        - $ref: "#/components/parameters/UserEmail"
+        - $ref: "#/components/parameters/JobOfferIdPath"
+        - name: prompt
           in: query
           required: false
           schema:
             type: string
-          description: When present, the adapted resume is regenerated incorporating this prompt
+          description: Guidance for generating a new adapted resume.
       responses:
         "200":
-          description: Adapted resume PDF file
+          description: Adapted resume PDF
           content:
             multipart/form-data:
               schema:
-                type: object
-                properties:
-                  status:
-                    type: string
-                    enum: [SUCCESS]
-                  file:
-                    type: string
-                    format: binary
-                    description: application/pdf content
+                $ref: "#/components/schemas/PdfFileResponse"
         "400":
-          description: Invalid job_offer_id format
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/BadRequest"
         "401":
-          description: Missing, expired, or invalid JWT
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/Unauthorized"
         "403":
-          description: user_email does not match the JWT email claim
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/Forbidden"
         "404":
-          description: Job offer or user resume not found
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/NotFound"
         "500":
-          description: >-
-            Metadata/file-system inconsistency: the adapted-resume file pointed
-            to by the job's adapted_resume property is missing on disk. The
-            client should generate a new adapted resume with a specific prompt.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/InternalError"
         "503":
-          description: Keycloak or LangGraph agent unreachable
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/Unavailable"
 
   /job-offers:
     get:
       tags: [job-offers]
-      summary: Get job offers qualified against the user's resume (US4 fresh via AI agent, US5 from cache)
+      summary: Get qualified offers from the agent or cache
       security:
         - bearerAuth: []
       parameters:
@@ -268,20 +220,20 @@ paths:
           schema:
             type: string
             pattern: "^[A-Za-z][A-Za-z ]*$"
-          description: Alphabetic search string, e.g. "software engineer"
+          description: Alphabetic role search text; digits are not accepted.
+        - name: location
+          in: query
+          required: true
+          schema:
+            type: string
+          description: Free-text location filter.
         - name: time_range
           in: query
           required: true
           schema:
             type: string
             pattern: '^\d{2}[DH]$'
-          description: 'Look-back window, e.g. "03D" (last 3 days) or "12H" (last 12 hours)'
-        - name: location
-          in: query
-          required: true
-          schema:
-            type: string
-          description: 'Free-text location filter, e.g. "Barcelona" or "London, UK"; no format rules'
+          description: Look-back interval, for example 03D or 12H.
         - name: min_score
           in: query
           required: false
@@ -289,135 +241,74 @@ paths:
             type: number
             minimum: 0
             maximum: 1
-          description: >-
-            Minimum agent score filter, e.g. 0.6. Defaults to the
-            server-configured MIN_RESUME_SCORE (0.5) when omitted. Fed to the
-            AI agent on fresh fetches (use_cache=false) and applied as a
-            filter on cache reads (use_cache=true).
+          description: Defaults to the server's MIN_RESUME_SCORE setting (0.5).
         - name: use_cache
           in: query
           required: false
           schema:
             type: boolean
             default: false
-          description: >-
-            When true, the response is built from previously fetched (cached)
-            data without invoking the AI agent; when false (default), job
-            offers are fetched from the AI agent and persisted.
+          description: When true, use cached results without invoking the agent.
       responses:
         "200":
-          description: Qualified job offers
+          description: Matching offers; an empty list is a successful response.
           content:
             application/json:
               schema:
-                type: object
-                required: [status, job_offers]
-                properties:
-                  status:
-                    type: string
-                    enum: [SUCCESS]
-                  job_offers:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/JobOffer"
+                $ref: "#/components/schemas/JobOffersEnvelope"
         "400":
-          description: Missing or invalid query parameters
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/BadRequest"
         "401":
-          description: Missing, expired, or invalid JWT
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/Unauthorized"
         "404":
-          description: No resume uploaded for this user
+          description: User has no uploaded resume.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "503":
-          description: Keycloak or LangGraph agent unreachable
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/Unavailable"
 
   /cover-letter:
     get:
       tags: [cover-letters]
-      summary: Get a generated cover letter for a job offer (US5)
+      summary: Generate a cover letter for a job offer
       security:
         - bearerAuth: []
       parameters:
-        - name: job_offer_id
-          in: query
-          required: true
-          schema:
-            type: string
-            format: uuid
+        - $ref: "#/components/parameters/JobOfferIdQuery"
         - name: user_prompt
           in: query
           required: false
           schema:
             type: string
-          description: Optional free-text guidance for the generation
+          description: Optional guidance for the generated cover letter.
       responses:
         "200":
-          description: Cover letter plain-text file
+          description: Plain-text cover-letter file
           content:
             multipart/form-data:
               schema:
-                type: object
-                properties:
-                  status:
-                    type: string
-                    enum: [SUCCESS]
-                  file:
-                    type: string
-                    format: binary
-                    description: text/plain content
+                $ref: "#/components/schemas/TextFileResponse"
         "400":
-          description: Missing or invalid job_offer_id
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/BadRequest"
         "401":
-          description: Missing, expired, or invalid JWT
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/Unauthorized"
         "404":
-          description: Job offer or user resume not found
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/NotFound"
         "500":
-          description: Metadata/file-system inconsistency
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/InternalError"
         "503":
-          description: Keycloak or LangGraph agent unreachable
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
+          $ref: "#/components/responses/Unavailable"
 
   /openapi:
     get:
       tags: [meta]
-      summary: OpenAPI document for this API (FR-002)
+      summary: OpenAPI document for this versioned API
       security: []
       responses:
         "200":
-          description: OpenAPI specification
+          description: Generated OpenAPI specification
           content:
             application/json:
               schema:
@@ -429,7 +320,73 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: Keycloak-issued JWT, verified against the realm JWKS endpoint
+      description: Keycloak-issued JWT validated against realm JWKS.
+  parameters:
+    UserEmail:
+      name: user_email
+      in: path
+      required: true
+      schema:
+        type: string
+        format: email
+      description: Must match the email claim in the authenticated JWT.
+    JobOfferIdPath:
+      name: job_offer_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    JobOfferIdQuery:
+      name: job_offer_id
+      in: query
+      required: true
+      schema:
+        type: string
+        format: uuid
+  responses:
+    BadRequest:
+      description: Invalid request data or query parameter.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: Missing, expired, malformed, or invalid JWT.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: Requested or submitted identity does not match the JWT.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Requested profile, resume, or offer was not found.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: A resume already exists for the user.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    InternalError:
+      description: MongoDB metadata and local file state are inconsistent.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unavailable:
+      description: Keycloak or LangGraph is unavailable.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
   schemas:
     Error:
       type: object
@@ -437,19 +394,99 @@ components:
       properties:
         status:
           type: string
-          enum: [FAILURE]
+          const: FAILURE
         detail:
           type: string
-    ResumeStored:
+    OperationSuccess:
       type: object
-      required: [status, file_name]
+      required: [status]
       properties:
         status:
           type: string
-          enum: [SUCCESS]
-        file_name:
+          const: SUCCESS
+    ProfileCreate:
+      type: object
+      required: [userId, email]
+      properties:
+        userId:
           type: string
-          description: Stored PDF file name
+          description: Must match the JWT sub claim.
+        email:
+          type: string
+          format: email
+          description: Must match the JWT email claim.
+        credit:
+          type: number
+    ProfilePatch:
+      type: object
+      properties:
+        credit:
+          type: number
+    Profile:
+      type: object
+      required: [userId, email]
+      properties:
+        userId:
+          type: string
+        email:
+          type: string
+          format: email
+        credit:
+          type: number
+    ProfileEnvelope:
+      type: object
+      required: [status, profile]
+      properties:
+        status:
+          type: string
+          const: SUCCESS
+        profile:
+          $ref: "#/components/schemas/Profile"
+    ResumeUpload:
+      type: object
+      required: [file, user_email]
+      properties:
+        file:
+          type: string
+          format: binary
+          description: Non-empty .pdf, .docx, or .md file.
+        user_email:
+          type: string
+          format: email
+          description: Must match the authenticated JWT email.
+    PdfFileResponse:
+      type: object
+      required: [status, file]
+      properties:
+        status:
+          type: string
+          const: SUCCESS
+        file:
+          type: string
+          format: binary
+          description: application/pdf content.
+    TextFileResponse:
+      type: object
+      required: [status, file]
+      properties:
+        status:
+          type: string
+          const: SUCCESS
+        file:
+          type: string
+          format: binary
+          description: text/plain content.
+    JobOffersEnvelope:
+      type: object
+      required: [status, job_offers]
+      properties:
+        status:
+          type: string
+          const: SUCCESS
+        job_offers:
+          type: array
+          items:
+            $ref: "#/components/schemas/JobOffer"
     JobOffer:
       type: object
       required:
@@ -480,11 +517,10 @@ components:
         published_date:
           type: string
           format: date
-          description: UTC date only
         description:
           type: string
-          format: binary
-          description: Base64-encoded zip-compressed full job description
+          contentEncoding: base64
+          description: Base64-encoded ZIP-compressed job description.
         employees:
           type: integer
           minimum: 0
@@ -497,4 +533,4 @@ components:
         adapted_resume:
           type: string
           format: uri
-          description: URL to directly download the adapted resume PDF (US7 endpoint)
+          description: URL to download the adapted PDF.

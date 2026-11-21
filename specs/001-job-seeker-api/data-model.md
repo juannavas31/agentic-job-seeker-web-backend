@@ -1,74 +1,100 @@
 # Phase 1 — Data Model
 
-**Feature**: `001-job-seeker-api` | **Date**: 2026-11-02 | **Updated**: 2026-11-03
+**Feature**: `001-job-seeker-api` | **Date**: 2026-11-22
 
-Persistence is split between MongoDB (via Beanie documents) and the local file system (via `Local_File`). Collection names and field schemas follow `/speckit-prompts/plan.md`; reconciliation decisions are recorded in [research.md](./research.md) (D5, D6).
+Persistence uses Beanie documents in MongoDB and PDF files in the local file system. Field ownership follows the current [specification](./spec.md) and planning decisions in [research.md](./research.md).
 
 ## MongoDB collections
 
-### `resumes` — user and resume metadata
+### `profiles` — registered user profiles
 
-Managed through the `Resume` repository class (D5). One document per user, upserted on first resume upload. The collection is named after the resource it represents: resumes, handled at the `/resumes` endpoints.
-
-| Field | Type | Constraints | Notes |
-|---|---|---|---|
-| `userId` | string | required, indexed | Keycloak `sub` claim from the JWT |
-| `email` | string | required, unique index | Keycloak `email` claim; preferred user identifier (FR-005) |
-| `resume` | string | default `""` | stored resume file name; empty means no resume uploaded |
-| `last_updated` | string | ISO-8601 UTC datetime | set on every successful upload/replace |
-
-**State transitions**: `resume = ""` (no resume) → `POST /resumes` → `resume = "<file-name>"` → `PUT /resumes` → `resume`/`last_updated` updated. There is no delete flow in this feature.
-
-### `jobs` — job offers fetched for a user
-
-One document per job offer found for a user. The collection is per-user and self-sufficient: it carries the score and the adapted-resume URL, so it also serves as the cache store for `GET /job-offers?use_cache=true` (D12).
+One record per Keycloak user. `userId` is the Keycloak `sub` claim and primary lookup key.
 
 | Field | Type | Constraints | Notes |
 |---|---|---|---|
-| `job_offer_id` | string (UUID) | required, unique index | generated at creation time |
-| `user_email` | string | required, indexed | owner of the offer (JWT email) |
-| `role_search_string` | string | required, indexed | search string used to find this job |
-| `role_title` | string | required | from the agent |
-| `company` | string | required | from the agent |
-| `location` | string | required, indexed | from the agent; part of the cache lookup key |
-| `presence` | string (enum) | one of `on-site`, `hybrid`, `remote`, `unknown` | from the agent |
-| `published_date` | string | `YYYY-MM-DD` (UTC, date only) | from the agent |
-| `description` | BinData | required | zip-compressed full job description (D12) |
-| `employees` | number | integer ≥ 0 | from the agent |
-| `salary_range` | string | optional/empty allowed | from the agent |
-| `score` | number | float in `[0, 1]` | agent's evaluation confidence for this user |
-| `adapted_resume` | string (URL) | required | URL to directly download the adapted resume |
-| `time_stamp` | string | ISO-8601 UTC datetime | when the offer was found; indexed for cache cutoffs |
+| `userId` | string | required, unique/indexed | Keycloak `sub` claim |
+| `email` | string | required, unique/indexed | Keycloak email claim; preferred user identifier |
+| `credit` | number | optional | Credit available to the user; not consumed in the first release |
 
-Cache queries filter on `(user_email, role_search_string, location)` with `time_stamp >= get_time_stamp(time_range)` and apply `min_score` (defaulting to `MIN_RESUME_SCORE` when omitted) (D12).
+`userId` and email are immutable. Creating a profile stores the identity claims and optional credit. Profile updates currently change only credit.
+
+### `resumes` — uploaded resume metadata
+
+One record per user email. The resume document points to a PDF file under the local storage root; file bytes are not stored in MongoDB.
+
+| Field | Type | Constraints | Notes |
+|---|---|---|---|
+| `email` | string | required, unique/indexed | Owner's validated JWT email |
+| `resume` | string | required; empty string until upload | Stored PDF file name |
+| `last_updated` | string | ISO-8601 UTC | Set after successful upload or replacement |
+
+**State transitions**: empty `resume` → `POST /resumes` → stored PDF file name → `PUT /resumes` → replaced file name and updated timestamp. There is no resume-delete endpoint.
+
+### `jobs` — fetched and evaluated job offers
+
+One document per offer/user/search result. This collection is also the cache source.
+
+| Field | Type | Constraints | Notes |
+|---|---|---|---|
+| `job_offer_id` | string (UUID) | required, unique/indexed | Generated when persisting an offer |
+| `email` | string | required, indexed | Offer owner |
+| `role_search_string` | string | required, indexed | Requested search phrase |
+| `role_title` | string | required | Normalized title from the agent |
+| `company` | string | required | Company name |
+| `location` | string | required, indexed | Requested/normalized location |
+| `presence` | string | one of `on-site`, `hybrid`, `remote`, `unknown` | Work arrangement |
+| `published_date` | string | UTC date, `YYYY-MM-DD` | Publication date |
+| `description` | BSON binary | required | ZIP-compressed full description |
+| `employees` | integer | non-negative | Company employee count |
+| `salary_range` | string | required; may be empty | Reported salary range |
+| `score` | number | `[0, 1]` | Resume-to-offer evaluation |
+| `adapted_resume` | string | required | URL/path resolving to the adapted PDF |
+| `time_stamp` | string | ISO-8601 UTC, indexed | Time offer was fetched and stored |
+
+Cache lookup filters on `email`, `role_search_string`, `location`, and the lower timestamp bound from `get_time_stamp(time_range)`. The default minimum score is `MIN_RESUME_SCORE` (`0.5`).
 
 ## File-system layout
 
-Root is configurable (`STORAGE_ROOT`, default `resumes/`). Each user folder is the user's email with `@` replaced by `-` (D6).
+`STORAGE_ROOT` defaults to `resumes/`. A per-user directory uses the user's email with `@` replaced by `-`; all path components derived from user or agent data must be sanitized and kept under the configured root.
 
 ```text
 resumes/
-└── {user-email-with-hyphens}/
-    ├── {file-name}.pdf                 # original resume (always stored as PDF)
-    └── {role_title}_{company}.pdf      # adapted resume per job offer
+└── {user-email-with-@-replaced}/
+    ├── {stored-resume-name}.pdf
+    └── {safe-role-title}_{safe-company}.pdf
 ```
 
 **Consistency rules**:
 
-- `resumes.resume` empty ⇔ no resume file expected (404 on download/replace).
-- `resumes.resume` non-empty but file missing on disk → data inconsistency → **500 Internal Server Error** (per the GET /resumes notes).
-- Adapted-resume files are created by the `GET /job-offers` flow. The US7 endpoint returns the file pointed to by the job's `adapted_resume` property when no `user_prompt` is given (500 if the file is missing on disk, advising regeneration with a prompt), and regenerates it via the agent when `user_prompt` is supplied (D13).
+- Empty `resumes.resume` means no resume exists; download and replace return 404.
+- Non-empty metadata with a missing source PDF is an internal consistency error (500).
+- A missing pre-generated adapted PDF is an internal consistency error (500); the response should advise requesting regeneration with `prompt`.
 
-## API-level schemas (Pydantic, `app/schemas/`)
+## API-level schemas
 
-### Envelope (`common.py`)
+### Profile request
 
 ```text
-SuccessResponse: { status: "SUCCESS", ...payload fields }
-ErrorResponse:   { status: "FAILURE", detail: string }
+POST /profile
+{
+  userId: string,  # JWT sub; required and immutable
+  email: string,   # JWT email; required and immutable
+  credit?: number
+}
 ```
 
-### Job offer response item (`job_offers.py`)
+`PATCH /profile` accepts optional numeric `credit`. `GET /profile` returns the authenticated profile fields as JSON.
+
+### Common response envelopes
+
+```text
+JSON success: { status: "SUCCESS", ...payload }
+JSON error:   { status: "FAILURE", detail: string }
+```
+
+File success responses use multipart/form-data with a `status` part and a file part.
+
+### Job offer response item
 
 ```text
 {
@@ -76,37 +102,37 @@ ErrorResponse:   { status: "FAILURE", detail: string }
   role_title: string,
   company: string,
   location: string,
-  presence: string,  # on-site | hybrid | remote | unknown
+  presence: "on-site" | "hybrid" | "remote" | "unknown",
   published_date: string (YYYY-MM-DD),
-  description: string (base64 of the zip-compressed description),
+  description: string (base64-encoded ZIP bytes),
   employees: integer,
   salary_range: string,
-  score: float [0, 1],
-  adapted_resume: string  # URL of GET /api/v1/resumes/{user_email}/job_offer/{job_offer_id}
+  score: number [0, 1],
+  adapted_resume: string (download URL)
 }
 ```
 
-### Query-parameter validation
+### Query and upload validation
 
-| Parameter | Endpoint | Rule | Error |
-|---|---|---|---|
-| `role_search_string` | GET /job-offers | required, `^[A-Za-z][A-Za-z ]*$` | 400 |
-| `time_range` | GET /job-offers | required, `^\d{2}[DH]$` | 400 |
-| `location` | GET /job-offers | required, free-text string (no format rules) | 400 |
-| `min_score` | GET /job-offers | optional, float in `[0, 1]`, defaults to `MIN_RESUME_SCORE` (0.5) | 400 |
-| `use_cache` | GET /job-offers | optional boolean (`true`/`false`), default `false` | 400 |
-| `job_offer_id` | GET /cover-letter, US7 | required (path/query), UUID format | 400 |
-| `user_prompt` | GET /cover-letter, US7 | optional string | — |
-| `user_email` | GET /resumes/... | path, must equal JWT email claim | 403 |
-| upload file | POST/PUT /resumes | required, `.pdf`/`.docx`/`.md`, 0 < size ≤ 10 MB | 400 |
+| Parameter | Endpoint | Rule |
+|---|---|---|
+| `role_search_string` | `GET /job-offers` | Required; letters and spaces only |
+| `location` | `GET /job-offers` | Required free text |
+| `time_range` | `GET /job-offers` | Required; `^\d{2}[DH]$` |
+| `min_score` | `GET /job-offers` | Optional float `[0, 1]`; defaults to `MIN_RESUME_SCORE=0.5` |
+| `use_cache` | `GET /job-offers` | Optional boolean; defaults to `false` |
+| `job_offer_id` | `GET /cover-letter`, adapted resume | Required UUID |
+| `user_prompt` | `GET /cover-letter` | Optional string |
+| `prompt` | adapted-resume endpoint | Optional string |
+| `user_email` | resume upload form/path | Must match the JWT email claim |
+| `file` | `POST/PUT /resumes` | Required non-empty `.pdf`, `.docx`, or `.md` |
 
-## Entity relationships
+## Relationships
 
 ```text
-Resume (resumes) 1 ── 0..1 resume file on disk
-Resume (resumes) 1 ── n Job (jobs)
-Job (jobs) 1 ── 0..1 adapted-resume file on disk (in the owner's user folder)
+Profile (profiles) 1 ── 0..1 Resume metadata (resumes) 1 ── 0..1 source PDF
+Resume metadata 1 ── n Job (jobs)
+Job (jobs) 1 ── 0..1 adapted-resume PDF
 ```
 
-- A cover letter is **not persisted**: it is generated on demand by the agent and returned as plain text (spec Key Entities lists it as a conceptual entity only).
-- `jobs` documents are per-user: `user_email` keys each offer to its owner, and `role_search_string` + `time_stamp` support cache lookups (D12).
+Cover letters are generated on demand and are not persisted by this feature.
