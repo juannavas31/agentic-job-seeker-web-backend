@@ -146,14 +146,27 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
 
-  /resumes/{user_email}:
+  /resumes/{user-email}:
     get:
       tags: [resumes]
-      summary: Download the user's own resume as PDF
+      summary: Download or inspect the user's own resume
       security:
         - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/UserEmail"
+        - name: format
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [pdf, docx, md]
+            default: pdf
+        - name: download
+          in: query
+          required: false
+          schema:
+            type: boolean
+            default: true
       responses:
         "200":
           description: Resume file
@@ -172,7 +185,7 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
 
-  /resumes/{user_email}/job-offer/{job_offer_id}:
+  /resumes/{user-email}/job_offer/{job_offer_id}:
     get:
       tags: [resumes]
       summary: Download or regenerate an adapted resume
@@ -181,12 +194,19 @@ paths:
       parameters:
         - $ref: "#/components/parameters/UserEmail"
         - $ref: "#/components/parameters/JobOfferIdPath"
-        - name: prompt
+        - name: user_prompt
           in: query
           required: false
           schema:
             type: string
           description: Guidance for generating a new adapted resume.
+        - name: format
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [pdf, docx, md]
+            default: pdf
       responses:
         "200":
           description: Adapted resume PDF
@@ -269,7 +289,7 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
 
-  /cover-letter:
+  /cover_letter:
     get:
       tags: [cover-letters]
       summary: Generate a cover letter for a job offer
@@ -301,19 +321,6 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
 
-  /openapi:
-    get:
-      tags: [meta]
-      summary: OpenAPI document for this versioned API
-      security: []
-      responses:
-        "200":
-          description: Generated OpenAPI specification
-          content:
-            application/json:
-              schema:
-                type: object
-
 components:
   securitySchemes:
     bearerAuth:
@@ -323,7 +330,7 @@ components:
       description: Keycloak-issued JWT validated against realm JWKS.
   parameters:
     UserEmail:
-      name: user_email
+      name: user-email
       in: path
       required: true
       schema:
@@ -444,16 +451,12 @@ components:
           $ref: "#/components/schemas/Profile"
     ResumeUpload:
       type: object
-      required: [file, user_email]
+      required: [file]
       properties:
         file:
           type: string
           format: binary
           description: Non-empty .pdf, .docx, or .md file.
-        user_email:
-          type: string
-          format: email
-          description: Must match the authenticated JWT email.
     PdfFileResponse:
       type: object
       required: [status, file]
@@ -491,41 +494,31 @@ components:
       type: object
       required:
         - job_offer_id
-        - role_title
+        - job_title
         - company
-        - location
-        - presence
-        - published_date
-        - description
+        - date
+        - job_description
+        - salaries_range
         - employees
-        - salary_range
         - score
         - adapted_resume
       properties:
         job_offer_id:
           type: string
           format: uuid
-        role_title:
+        job_title:
           type: string
         company:
           type: string
-        location:
+        date:
           type: string
-        presence:
+        job_description:
           type: string
-          enum: [on-site, hybrid, remote, unknown]
-        published_date:
+        salaries_range:
           type: string
-          format: date
-        description:
-          type: string
-          contentEncoding: base64
-          description: Base64-encoded ZIP-compressed job description.
         employees:
           type: integer
           minimum: 0
-        salary_range:
-          type: string
         score:
           type: number
           minimum: 0

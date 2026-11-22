@@ -11,38 +11,38 @@
 
 ## D2 — FastAPI structure and API version
 
-- **Decision**: Follow the README `src/app` layout. Mount business routes below `/api/v1`; expose the generated OpenAPI document at `/api/v1/openapi`.
+- **Decision**: Follow the README `src/app` layout. Mount business routes below `/api/v1`; expose the generated OpenAPI document at `/openapi`.
 - **Rationale**: Keeps the service versionable and complies with the documented repository structure.
 - **Alternatives**: Unversioned endpoints (rejected because the planning prompt requires a v1 API).
 
 ## D3 — Authentication and identity claims
 
-- **Decision**: A shared FastAPI dependency uses `HTTPBearer`; `security.py` fetches JWKS with httpx, caches keys in memory, and uses `python-jose[cryptography]` to validate signature, expiration, issuer (`ISSUER`), and audience (`EXPECTED_AUDIENCE`). Claims expose Keycloak `sub` as `userId` and `email` as the preferred user identifier.
+- **Decision**: A shared FastAPI dependency uses `HTTPBearer`; `security.py` fetches JWKS with httpx, caches keys in memory, and uses `python-jose[cryptography]` to validate signature, expiration, and issuer (`EXPECTED_ISSUER`). Claims expose Keycloak `sub` as `userId` and `email` as the preferred user identifier.
 - **Rationale**: Matches the updated planning prompt. Identity fields supplied by clients must match the validated claims and cannot select another user's resources.
-- **Failure behavior**: Missing, malformed, invalid, expired, wrong-issuer, or wrong-audience tokens return 401. A JWKS retrieval outage returns 503; never treat an unverifiable token as authenticated.
+- **Failure behavior**: Missing, malformed, invalid, expired, or wrong-issuer tokens return 401. A JWKS retrieval outage returns 503; never treat an unverifiable token as authenticated.
 - **JWKS caching**: Cache keys in process to avoid a remote request per API call. Refresh once when a token's `kid` is not present; if the key is still unknown, reject the token.
 - **Alternatives**: Fetch keys on every request (unnecessary latency); third-party auth middleware (adds an abstraction not required by the project).
 
 ## D4 — Configuration
 
-- **Decision**: Load settings centrally through pydantic-settings. Derive `ISSUER` from `KEYCLOAK_URL` and `REALM`, and derive `JWKS_URL` from `ISSUER`; allow explicit deployment overrides. Store only placeholders in `.env.example`.
-- **Required settings**: Keycloak URL/realm/issuer/JWKS/audience, MongoDB URL/database, file storage root, LangGraph URL/assistant ID, and `MIN_RESUME_SCORE` defaulting to `0.5`.
+- **Decision**: Load settings centrally through pydantic-settings. Derive `EXPECTED_ISSUER` from `KEYCLOAK_URL` and `REALM`, and derive `JWKS_URL` from the issuer; allow explicit deployment overrides. Store only placeholders in `.env.example`.
+- **Required settings**: Keycloak URL/realm/issuer/JWKS, MongoDB URL/database, file storage root, LangGraph URL/assistant ID, and `MIN_RESUME_SCORE` defaulting to `0.5`.
 - **Alternatives**: Hard-code endpoints or commit environment secrets (rejected).
 
 ## D5 — MongoDB and Beanie collections
 
 - **Decision**: Initialize asynchronous Beanie documents at application startup. Use separate `profiles`, `resumes`, and `jobs` collections.
   - `profiles` is keyed by Keycloak `userId` and stores `email` and optional `credit`.
-  - `resumes` is keyed by `email` and stores the PDF file name in `resume` and an ISO-8601 UTC `last_updated`.
-  - `jobs` stores offers per email, including UUID offer id, query fields, agent response fields, score, ZIP-compressed description, adapted-resume URL, and discovery timestamp.
+  - `resumes` is keyed by `email` and stores the source file name in `resume` and an ISO-8601 UTC `last_updated`.
+  - `jobs` stores offers per email, including UUID offer id, search fields, normalized offer fields, score, adapted-resume URL, and discovery timestamp.
 - **Rationale**: Collection names and field ownership follow the updated planning prompt. Resume bytes are stored on the file system, not duplicated in MongoDB.
 - **Alternatives**: Put all user/resume data in a single collection (rejected: prompt specifies profile and resume collections); MongoDB GridFS (rejected: prompt specifies local files).
 
 ## D6 — Local files and conversion
 
-- **Decision**: Implement `Local_File` for byte-oriented read/write/delete operations. Store original resumes as PDFs under `STORAGE_ROOT/{email-with-@-replaced}/`. Implement `PDF_Conversor` with DOCX-to-PDF, PDF-to-Markdown, and Markdown-to-PDF conversions.
+- **Decision**: Implement `Local_File` for byte-oriented read/write/delete operations. Store resumes under `STORAGE_ROOT/{email-with-@-replaced}/`. Implement converters for PDF/DOCX/Markdown formats.
 - **Conversion tools**: LibreOffice headless for DOCX-to-PDF, PyMuPDF4LLM for PDF-to-Markdown, and `markdown` plus WeasyPrint for Markdown-to-PDF.
-- **Rationale**: Converts all accepted uploads to the PDF form required by download endpoints and provides Markdown inputs for the LangGraph agent.
+- **Rationale**: Supports all accepted upload and download formats and provides Markdown inputs for the LangGraph agent.
 - **Replacement invariant**: Validate and convert the incoming file before removing/replacing the previous PDF; update MongoDB metadata only after the new file is safely written.
 - **Alternatives**: Store files in MongoDB/GridFS or use a cloud object store (not in the requested stack).
 
@@ -51,7 +51,7 @@
 - **Decision**: Require `role_search_string`, `location`, and `time_range`. Accept letters and spaces for role search; accept free text for location; match time range against `^\d{2}[DH]$`. `D` denotes days and `H` hours. `min_score` is a float in `[0, 1]`, defaulting to `MIN_RESUME_SCORE=0.5`; `use_cache` defaults to false.
 - **Time helper**: `get_time_stamp(time_range: str) -> str` converts the interval to seconds, subtracts it from current UTC time, and returns a UTC-formatted timestamp for cache cutoff comparisons.
 - **Rationale**: These names, validation rules, and defaults are specified in the updated planning prompt and now reflected in the spec.
-- **Alternatives**: `role_title`, named ranges such as `last_7_days`, or an unconstrained score (superseded by the updated prompt).
+- **Alternatives**: Named ranges such as `last_7_days`, or an unconstrained score (superseded by the updated prompt).
 
 ## D8 — Agent integration and offer caching
 
@@ -63,8 +63,8 @@
 
 ## D9 — Request/response contracts
 
-- **Decision**: JSON endpoints use a `SUCCESS` envelope and errors use `FAILURE` plus `detail` and the matching HTTP status. File endpoints return multipart/form-data with a status part and a file part. Job descriptions are ZIP-compressed for storage and base64-encoded in the JSON offer representation.
-- **Rationale**: The updated planning prompt requires status envelopes and multipart file returns; JSON cannot directly carry BSON binary data.
+- **Decision**: JSON endpoints use a `SUCCESS` envelope and errors use `FAILURE` plus `detail` and the matching HTTP status. File endpoints return the requested file content with an appropriate media type and filename.
+- **Rationale**: The updated specification requires direct file downloads for resume and cover-letter workflows while preserving explicit JSON error outcomes.
 - **Alternatives**: Bare JSON lists or RFC 7807 problem responses (rejected because they conflict with the prompt's envelope).
 
 ## D10 — File metadata and ownership

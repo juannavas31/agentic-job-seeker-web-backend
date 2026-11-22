@@ -17,7 +17,7 @@
 ## Consistency
 
 - [x] Job-offer scenarios use `role_search_string`, `location`, `time_range`, `min_score`, and `use_cache` consistently.
-- [x] Cover letters use `/cover-letter` and `user_prompt`; adapted resumes use `/resumes/{user_email}/job-offer/{job_offer_id}` and `prompt`.
+- [x] Cover letters use `/cover_letter` and `user_prompt`; adapted resumes use `/resumes/{user-email}/job_offer/{job_offer_id}` and `user_prompt`.
 - [x] Profile identity uses immutable `userId` and email; resume metadata is maintained separately from profile request fields.
 - [x] The job-offer response contract includes an offer ID for subsequent cover-letter and adapted-resume requests.
 - [x] Cache reads are scoped by user and search criteria and do not invoke the agent.
@@ -27,4 +27,4 @@
 - [x] Validation rules define the role-search character set, time-range format, minimum-score range/default, and cache default.
 - [x] Job-offer fields and JSON-safe encoding for compressed descriptions are specified.
 - [x] Error scenarios distinguish invalid input, unauthenticated access, forbidden ownership, missing resources, conflicts, and service/file failures.
-- [x] The versioned OpenAPI route and contract match the documented endpoint paths and parameter names.
+- [x] The OpenAPI route and contract match the documented endpoint paths and parameter names.

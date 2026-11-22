@@ -1,57 +1,38 @@
 # Implementation Plan: Job Seeker Backend API
 
-**Branch**: `001-job-seeker-api` | **Date**: 2026-11-22 | **Spec**: [spec.md](./spec.md)
-
-**Input**: Feature specification and implementation prompt in `/speckit-prompts/plan.md`.
+**Branch**: `001-job-seeker-api`
+**Date**: 2026-11-22
+**Spec**: [spec.md](./spec.md)
+**Input**: Updated implementation prompt in `/speckit-prompts/plan.md`
 
 ## Summary
 
-Build a versioned FastAPI backend (`/api/v1`) using Keycloak JWT authentication, Beanie/MongoDB persistence, and local file storage. Profiles are keyed by the Keycloak `userId` (`sub`) claim; resume metadata and job offers are associated with the validated JWT email. A LangGraph SDK client supplies and evaluates job offers and generates cover letters and adapted resumes. Endpoint controllers validate authentication and transport data; services orchestrate persistence, file conversion, and agent calls.
+Implement a Python 3.12+ FastAPI backend that provides Keycloak-protected profile, resume, job-offer, cover-letter, and adapted-resume workflows. MongoDB/Beanie stores domain data, the local file system stores resume artifacts, and LangGraph provides external job-search and document-generation capabilities.
+
+The repository layout starts API routes under `/api/v1`; FastAPI exposes the generated OpenAPI document at `/openapi` as required by the updated specification. Route and parameter names follow the current specification.
 
 ## Technical Context
 
-**Language/Version**: Python 3.12+
-**Package Management**: uv (`pyproject.toml`, `uv.lock`)
-**API**: FastAPI, Pydantic v2, `python-multipart`
-**Persistence**: MongoDB accessed asynchronously through Beanie
-**Authentication**: Keycloak JWKS, `python-jose[cryptography]`, `httpx`
-**Agent Integration**: `langgraph-sdk`
-**Files**: Local file system; LibreOffice for DOCX-to-PDF, PyMuPDF4LLM for PDF-to-Markdown, Markdown + WeasyPrint for Markdown-to-PDF
-**Testing**: pytest, pytest-asyncio, FastAPI/httpx test client, dependency stubs and Testcontainers for MongoDB integration tests
-**Target Platform**: Linux server
-**API Versioning**: `/api/v1`; generated OpenAPI document at `/api/v1/openapi`
-
-### Configuration
-
-Centralize settings in `app/core/config.py` using pydantic-settings. `.env.example` contains placeholders only; `.env` is not committed.
-
-| Variable | Purpose |
-|---|---|
-| `KEYCLOAK_URL` | Keycloak base URL |
-| `REALM` | Keycloak realm |
-| `ISSUER` | Expected issuer, derived from URL and realm |
-| `JWKS_URL` | Realm public-key endpoint, derived from issuer |
-| `EXPECTED_AUDIENCE` | Expected JWT audience |
-| `MONGODB_URL` | MongoDB connection URL |
-| `MONGODB_DB` | Database name |
-| `STORAGE_ROOT` | Root for resume and adapted-resume files; defaults to `resumes/` |
-| `LANGGRAPH_URL` | LangGraph server URL |
-| `LANGGRAPH_ASSISTANT_ID` | Agent/assistant identifier |
-| `MIN_RESUME_SCORE` | Default `min_score`, `0.5` |
-
-No upload-size limit is introduced by this plan; one requires a separate product decision.
+- **Language**: Python 3.12+
+- **Package management**: uv with `pyproject.toml` and `uv.lock`
+- **Web framework**: FastAPI, Pydantic v2, `python-multipart`
+- **Persistence**: MongoDB through Beanie
+- **Authentication**: Keycloak JWT validation with `HTTPBearer`, `python-jose[cryptography]`, and `httpx`
+- **Agent integration**: LangGraph SDK
+- **File storage**: Local filesystem
+- **Document conversion**: LibreOffice for DOCX/PDF conversion, a PDF-to-Markdown converter, and Markdown-to-PDF conversion
+- **Testing**: pytest, pytest-asyncio, FastAPI test client, Testcontainers for MongoDB
+- **Target platform**: Linux server
 
 ## Constitution Check
 
-*Gate: verify before design and again before implementation.*
+- **Authentication**: PASS. A shared FastAPI dependency validates bearer tokens, signature, expiration, issuer, and Keycloak JWKS claims.
+- **REST and external services**: PASS. HTTP endpoints use Keycloak OIDC/JWKS and LangGraph SDK integration.
+- **Separation of concerns**: PASS. Controllers validate HTTP input; services coordinate domain behavior, persistence, files, and agents.
+- **Testing**: PASS. Unit and integration tests cover authentication, ownership, validation, persistence, agent/cache behavior, and files.
+- **Repository structure**: PASS. The implementation follows `src/app`, `src/tests`, and the README module layout.
 
-- **I. Keycloak authentication — PASS**: Protected API operations use a shared FastAPI dependency to validate JWT signature, expiration, issuer, and audience against Keycloak JWKS; services receive the verified `userId` and email claims.
-- **II. RESTful external APIs — PASS**: Keycloak uses its OIDC/JWKS HTTP endpoints. The LangGraph SDK is the required client for the external agent service.
-- **III. SOLID and separation of concerns — PASS**: Endpoint modules handle HTTP concerns; services implement business workflows; Beanie documents/repositories own persistence; `Local_File`, `PDF_Conversor`, and `agent_client` isolate infrastructure boundaries.
-- **IV. Tests — PASS**: Add focused unit tests and integration tests for every implemented user story. Integration tests use Testcontainers MongoDB and mock Keycloak JWKS and LangGraph.
-- **README structure — PASS**: Source modules follow the repository's `src/app` and `src/tests` layout.
-
-## Architecture and Project Structure
+## Architecture
 
 ```text
 src/
@@ -83,99 +64,269 @@ src/
 │   │   └── job_offers.py
 │   └── services/
 │       ├── local_file.py
-│       ├── pdf_conversor.py
+│       ├── converters.py
 │       ├── time_utils.py
 │       ├── agent_client.py
 │       ├── profile_service.py
 │       ├── resume_service.py
 │       ├── job_offer_service.py
 │       └── cover_letter_service.py
-├── migrations/                 # reserved; Beanie creates configured indexes
 └── tests/
     ├── unit/
     └── integration/
 ```
 
-`main.py` initializes settings, MongoDB/Beanie, exception handlers, and the versioned router. The OpenAPI document is served at `/api/v1/openapi`. `/docs` may remain available for interactive API documentation.
+`main.py` initializes settings and Beanie, installs error handlers, and mounts the versioned router. The generated OpenAPI schema is available at `/openapi`.
 
-### Identity and data ownership
+## Configuration
 
-- `userId` is the Keycloak JWT `sub` claim and the key for the `profiles` collection.
-- `email` is the validated JWT email claim and the ownership/search key for resume and job records.
-- `POST /profile` requires the submitted immutable `userId` and email to match the verified claims.
-- Resume upload `user_email` form data and email path parameters must match the JWT email; otherwise return 403.
-- Never use caller-supplied identity values to select another user's records.
+Centralize settings in `app/core/config.py` using pydantic-settings. Add placeholders only to `.env.example`; never commit `.env`.
 
-### Persistence and file storage
-
-MongoDB contains three Beanie collections:
-
-- `profiles`: `userId`, `email`, and optional `credit`.
-- `resumes`: `email`, stored PDF file name in `resume` (empty string before upload), and `last_updated`.
-- `jobs`: offer id, owner email, search terms, normalized offer fields, ZIP-compressed description, score, adapted-resume URL, and UTC discovery timestamp.
-
-The local storage root defaults to `resumes/`. Each user's directory is based on their email with `@` replaced by `-`. Original resumes are stored as PDFs. DOCX and Markdown inputs are converted to PDF before storage. Adapted PDFs use a filesystem-safe name derived from role and company; sanitize external text and prevent path traversal/collisions.
-
-Implement `Local_File` with read/write/delete operations over bytes and paths. Implement `PDF_Conversor` with `docx_to_pdf`, `pdf_to_markdown`, and `markdown_to_pdf`. Convert and validate a replacement before removing the old file so a conversion error does not destroy a valid resume. MongoDB metadata is updated after the file operation succeeds.
-
-### Authentication
-
-Use `HTTPBearer` and a shared `Depends` dependency. `security.py` fetches JWKS with httpx, caches keys in memory, refreshes on an unknown `kid`, and verifies signature, expiration, issuer, and audience with python-jose. Invalid or expired tokens return 401. A Keycloak/JWKS outage returns 503 rather than treating an unverified token as authenticated.
-
-## Endpoint and Service Design
-
-All paths below are mounted below `/api/v1`; protected endpoints use the shared authenticated-user dependency.
-
-| Endpoint | Controller/service responsibilities |
+| Variable | Purpose |
 |---|---|
-| `POST /profile` | Validate request identity against claims; create profile keyed by `userId`; return success envelope. |
-| `PATCH /profile` | Update optional credit for the authenticated `userId`; resume metadata is managed by resume workflows, not this request schema. |
-| `GET /profile` | Fetch the authenticated user's profile by `userId`. |
-| `POST /resumes` | Require multipart `file` and `user_email`; validate ownership, non-empty supported file, and no existing resume; convert to PDF, store file, write metadata. Existing resume returns 409. |
-| `PUT /resumes` | Validate file and ownership; require existing resume metadata/file (404 otherwise); convert then replace PDF and update metadata. |
-| `GET /resumes/{user_email}` | Require path email to match claims; read metadata and PDF. Missing metadata/file returns 404/500 respectively. |
-| `GET /job-offers` | Validate `role_search_string`, `location`, `time_range`, `min_score`, and `use_cache`; ensure resume exists; use agent or cache service; return `job_offers` in the common success envelope. |
-| `GET /cover-letter` | Validate UUID offer id; find offer and user's resume; convert resume to Markdown; invoke agent with resume, job description, and optional `user_prompt`; return plain-text file. |
-| `GET /resumes/{user_email}/job-offer/{job_offer_id}` | Verify ownership; find offer and resume. Without `prompt`, read the stored adapted PDF; with `prompt`, invoke agent with resume Markdown, description, and prompt, convert output to PDF, and return it. |
+| `KEYCLOAK_URL` | Keycloak base URL, for example `http://localhost:8080` |
+| `REALM` | Keycloak realm |
+| `JWKS_URL` | Derived from the URL and realm by default |
+| `EXPECTED_ISSUER` | Derived expected issuer |
+| `MONGODB_URL` | MongoDB connection URL |
+| `MONGODB_DB` | MongoDB database name |
+| `STORAGE_ROOT` | Resume and adapted-resume storage root |
+| `LANGGRAPH_URL` | LangGraph server URL |
+| `LANGGRAPH_ASSISTANT_ID` | Agent or assistant identifier |
+| `MIN_RESUME_SCORE` | Optional score default; default `0.5` |
 
-### Job-offer flow
+## Authentication and Identity
 
-`role_search_string` must contain alphabetic characters and spaces only. `location` is required free text. `time_range` matches `^\d{2}[DH]$`, where `D` means days and `H` means hours. `min_score` is a float in `[0, 1]`, defaulting to `MIN_RESUME_SCORE` (`0.5`); apply it to agent output and cache results. `use_cache` defaults to false.
+- Use `HTTPBearer` and a shared `Depends` authentication dependency.
+- Extract `Authorization: Bearer <token>`.
+- Fetch and cache Keycloak public keys from `JWKS_URL`; refresh keys once when an unknown `kid` is encountered.
+- Verify the cryptographic signature, expiration, issuer, and configured audience with `python-jose[cryptography]`.
+- Use `httpx` to retrieve JWKS.
+- Inject verified claims as a typed user context.
+- Use JWT `sub` as `userId` and JWT `email` as the ownership identifier.
+- Missing, malformed, invalid, expired, wrong-issuer, or wrong-audience tokens return 401.
+- Keycloak/JWKS outages return 503.
 
-- `get_time_stamp(time_range)` converts the interval to seconds, subtracts it from current UTC time, and returns a UTC timestamp for cache filtering.
-- For `use_cache=false`, `get_job_offers_from_ai_agent` loads the user's stored PDF, converts it to Markdown, calls LangGraph with resume, role search, location, time range, and minimum score, then stores adapted PDFs and job records.
-- For `use_cache=true`, do not call the agent.
-- Both modes return through `get_job_offers_from_cache`, filtering by owner email, role search, location, time window, and minimum score.
-- Persist a UUID `job_offer_id` for each result so subsequent cover-letter/adapted-resume requests can resolve it.
-- Zip the full description for MongoDB storage. Encode compressed bytes as base64 in JSON responses.
+## Persistence and File Storage
 
-Agent request/response field mapping should be isolated in `agent_client.py`; exact graph inputs remain a task-phase integration detail.
+### MongoDB collections
 
-### Response and error handling
+**Profile**
 
-JSON operations use `{"status":"SUCCESS", ...}`; errors use `{"status":"FAILURE","detail":"..."}` and the corresponding HTTP status. File endpoints return a multipart/form-data response with a status part and file part. Use 400 for invalid input, 401 for invalid authentication, 403 for ownership mismatch, 404 for missing resources, 409 for duplicate initial resume upload, 500 for metadata/filesystem inconsistency, and 503 for Keycloak or agent unavailability.
+- `userId`: Keycloak `sub`, required and immutable
+- `email`: Keycloak email, required and immutable
+- `credit`: optional number
+
+**Resume**
+
+- `email`: owner email
+- `resume`: stored file name or an empty string before upload
+- `last_updated`: UTC timestamp
+
+**Job**
+
+- `job_offer_id`: UUID
+- `email`: owner email
+- `role_search_string`: original search phrase
+- `time_range`: requested time range
+- `job_title`: offer title
+- `company`: company name
+- `date`: publication date
+- `job_description`: full description
+- `salaries_range`: salary range
+- `employees`: employee count
+- `score`: match score in `[0, 1]`
+- `adapted_resume`: download URL
+- `time_stamp`: UTC discovery timestamp
+
+### Local files
+
+Create `Local_File` with `write`, `read`, and `delete` operations.
+
+Store source and adapted resumes below `STORAGE_ROOT/{sanitized-user-email}/`. Replace `@` with `-` for the directory name and sanitize every name derived from user or agent content. Never allow a path to escape `STORAGE_ROOT`.
+
+Create converter components:
+
+- `PDF_Converter.to_docx()` and `PDF_Converter.to_md()`
+- `Docx_Converter.to_pdf()`
+- `MD_Converter.to_pdf()`
+
+Markdown and DOCX uploads are converted to or stored in supported downloadable formats according to the endpoint contract. Validate and convert a replacement before removing the old resume.
+
+## Endpoint Implementation
+
+All endpoint names below are mounted under `/api/v1` and use the shared authenticated-user dependency.
+
+### Profile
+
+**POST `/profile`**
+
+- Validate `userId`, `email`, and optional `credit`.
+- Confirm both identity fields match JWT claims.
+- Delegate to `create_profile_service`.
+- Store or return a conflict as defined by the service contract.
+
+**PATCH `/profile`**
+
+- Accept optional numeric `credit`.
+- Update the profile selected by the JWT `userId`.
+- Delegate to `update_profile_service`.
+- Return 404 for a missing profile.
+
+**GET `/profile`**
+
+- Fetch the profile for the JWT `userId`.
+- Return 404 for a missing profile.
+
+### Resumes
+
+**POST `/resumes`**
+
+- Read `UploadFile` named `file`.
+- Require a non-empty `.pdf`, `.docx`, or `.md` file.
+- Return 400 for empty or unsupported content.
+- Return 409 when resume metadata or file state already exists.
+- Store the file and update resume metadata only after conversion succeeds.
+
+**PUT `/resumes`**
+
+- Validate ownership and supported, non-empty file data.
+- Return 404 when no resume exists.
+- Convert and write the replacement before removing or replacing the old artifact.
+- Update MongoDB metadata after filesystem success.
+
+**GET `/resumes/{user-email}`**
+
+- Confirm path email equals the JWT email.
+- Accept `format=pdf|docx|md`, default `pdf`.
+- Accept `download=true|false`, default `true`.
+- Return the requested file for download or the resume metadata when `download=false`.
+- Return 404 for missing metadata, and 500 for metadata that contradicts missing file state.
+
+### Job Offers
+
+**GET `/job-offers`**
+
+Controller validation:
+
+- Require `role_search_string`, `time_range`, and `location`.
+- Validate `role_search_string` using alphabetic characters and spaces only.
+- Validate `location` as free text.
+- Validate `time_range` against `^\d{2}[DH]$`.
+- Validate `min_score` as `[0, 1]`, defaulting from `MIN_RESUME_SCORE`.
+- Parse `use_cache` as boolean, defaulting to `false`.
+
+Service behavior:
+
+- Verify the user has resume metadata and source content.
+- Missing resume or source file: return 404 or 500 according to whether metadata exists.
+- When `use_cache=false`, call LangGraph, evaluate returned offers, generate/store adapted resumes, and persist jobs.
+- When `use_cache=true`, never call LangGraph.
+- Query cached jobs only for the authenticated email and matching search criteria and time window.
+- Apply `min_score`.
+- Return an empty list with HTTP 200 and success status when no offers match.
+
+`get_time_stamp(time_range)` returns the UTC cutoff: current UTC seconds minus the parsed day or hour interval.
+
+Response fields:
+
+```text
+job_offer_id
+job_title
+company
+date
+job_description
+salaries_range
+employees
+score
+adapted_resume
+```
+
+### Cover Letter
+
+**GET `/cover_letter`**
+
+- Require `job_offer_id`.
+- Accept optional `user_prompt`.
+- Find the offer and verify it belongs to the authenticated email.
+- Find and read the user's resume.
+- Convert the resume to Markdown if needed.
+- Ask LangGraph to generate plain text using the offer description and optional `user_prompt`.
+- Return the generated text as a plain-text file.
+
+### Adapted Resume
+
+**GET `/resumes/{user-email}/job_offer/{job_offer_id}`**
+
+- Confirm path email equals JWT email, otherwise return 403.
+- Validate optional `user_prompt` and `format=pdf|docx|md`.
+- Find the offer and verify ownership.
+- Without `user_prompt`, return the adapted resume stored for the offer.
+- With `user_prompt`, pass the user's resume, job description, and prompt to LangGraph, convert the result to the requested format, and return the file.
+- Missing offer or resume metadata returns 404; missing source or generated files that contradict metadata return 500.
+
+## Agent Integration
+
+Encapsulate LangGraph access in `agent_client.py`.
+
+Isolation boundaries must allow test doubles to replace:
+
+- Resume/offer fetch
+- Offer evaluation
+- Adapted-resume generation
+- Cover-letter generation
+
+Do not expose a LangGraph result directly. Normalize agent output into persisted job fields and API response fields. Treat agent unavailable or invalid graph responses as explicit service failures, with 503 for service availability failures.
+
+## Response and Error Handling
+
+- JSON success responses contain `status: "SUCCESS"`.
+- JSON errors contain `status: "FAILURE"` and a descriptive `detail`.
+- File endpoints return the requested file content with an appropriate media type and filename.
+- 400: missing or invalid input.
+- 401: missing, malformed, invalid, or expired JWT.
+- 403: authenticated user requests another user's resource.
+- 404: missing profile, resume, or offer.
+- 409: duplicate initial resume upload.
+- 500: metadata/filesystem inconsistency.
+- 503: Keycloak JWKS or LangGraph unavailable.
 
 ## Phase 0: Research
 
-See [research.md](./research.md) for choices and trade-offs covering package management, JWT/JWKS handling, Beanie collections, filesystem isolation, conversion tools, time-range calculation, agent integration, cache behavior, multipart responses, and testing.
+See [research.md](./research.md). It covers:
+
+- uv and Python 3.12+
+- FastAPI project structure and route versioning
+- Keycloak JWKS caching and claim validation
+- Beanie and MongoDB collection boundaries
+- Local files and conversion choices
+- Time-range calculation
+- LangGraph integration and cache behavior
+- File response formats and ownership checks
+- Testing with mocks and Testcontainers
 
 ## Phase 1: Design Artifacts
 
 - Data model: [data-model.md](./data-model.md)
 - API contract: [contracts/openapi.yaml](./contracts/openapi.yaml)
-- Quickstart and validation: [quickstart.md](./quickstart.md)
+- Quickstart: [quickstart.md](./quickstart.md)
 
-These artifacts must use the contract names and routes in [spec.md](./spec.md). The implementation prompt's profile collection and `userId`, job query validation, response field mapping, and route names are incorporated into the refreshed spec.
+Update these artifacts from the existing stale planning prompt details:
 
-## Phase 2 Preview: Task Ordering
+- Remove `user_email` from resume POST/PUT multipart contracts.
+- Use `/cover_letter` and `/resumes/{user-email}/job_offer/{job_offer_id}` route names.
+- Use `job_offer_id`, `job_title`, `company`, `date`, `job_description`, `salaries_range`, `employees`, `score`, and `adapted_resume` for offer responses.
+- Use `format` and `download` for resume downloads.
+- Use `user_prompt` for cover letters and adapted resumes.
+- Keep cache requests independent of LangGraph calls.
 
-1. Scaffold uv project, settings, logging, API app, MongoDB/Beanie initialization, and common response schemas.
-2. Implement Keycloak JWKS cache and authentication dependency; test claims and failure cases.
-3. Implement `Local_File`, PDF conversion, `time_utils`, and their unit tests.
-4. Implement profile model, schemas, service, and endpoints.
-5. Implement resume model/service and POST, PUT, GET endpoints.
-6. Implement job model, agent client, cache flow, and job-offer endpoint.
-7. Implement cover-letter and adapted-resume workflows.
-8. Complete OpenAPI contract conformance, integration tests, and quickstart validation.
+## Implementation Sequence
 
-Each user story includes unit and integration test tasks, as required by Constitution IV.
+1. Scaffold uv, settings, logging, FastAPI application, MongoDB/Beanie startup, and common error handling.
+2. Implement and test Keycloak JWKS authentication and claim ownership.
+3. Implement `Local_File`, converters, and time-range utilities.
+4. Implement profile model, service, controller, and tests.
+5. Implement resume model, service, multipart upload/replacement/download, and tests.
+6. Implement job model, agent client, fresh search, cache query, and tests.
+7. Implement cover-letter and adapted-resume workflows and tests.
+8. Conform OpenAPI artifacts and run unit and integration validation.

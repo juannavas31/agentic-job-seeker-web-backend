@@ -24,9 +24,8 @@ Configure `.env` with local service endpoints and non-production credentials. Do
 |---|---|---|
 | `KEYCLOAK_URL` | `http://localhost:8080` | Keycloak base URL |
 | `REALM` | `my-company` | Realm name |
-| `ISSUER` | `{KEYCLOAK_URL}/realms/{REALM}` | Expected JWT issuer |
-| `JWKS_URL` | `{ISSUER}/protocol/openid-connect/certs` | Public key endpoint |
-| `EXPECTED_AUDIENCE` | `account` | Expected JWT audience |
+| `EXPECTED_ISSUER` | `{KEYCLOAK_URL}/realms/{REALM}` | Expected JWT issuer |
+| `JWKS_URL` | `{EXPECTED_ISSUER}/protocol/openid-connect/certs` | Public key endpoint |
 | `MONGODB_URL` | `mongodb://localhost:27017` | MongoDB connection |
 | `MONGODB_DB` | `job_seeker` | Database name |
 | `STORAGE_ROOT` | `resumes` | Local file root |
@@ -43,7 +42,7 @@ uv run uvicorn app.main:app --app-dir src --reload
 ```
 
 - API base: `http://127.0.0.1:8000/api/v1`
-- OpenAPI document: `http://127.0.0.1:8000/api/v1/openapi`
+- OpenAPI document: `http://127.0.0.1:8000/openapi`
 - Interactive docs: `http://127.0.0.1:8000/docs`
 
 ## Test
@@ -84,11 +83,12 @@ curl -X PATCH "$BASE/profile" -H "Authorization: Bearer $TOKEN" \
 
 ```bash
 curl -X POST "$BASE/resumes" -H "Authorization: Bearer $TOKEN" \
-  -F "user_email=$EMAIL" -F "file=@resume.pdf"
+  -F "file=@resume.pdf"
 # A second initial upload returns 409.
 curl -X PUT "$BASE/resumes" -H "Authorization: Bearer $TOKEN" \
-  -F "user_email=$EMAIL" -F "file=@resume_v2.md"
-curl "$BASE/resumes/$EMAIL" -H "Authorization: Bearer $TOKEN" -o resume-response.multipart
+  -F "file=@resume_v2.md"
+curl "$BASE/resumes/$EMAIL?format=pdf&download=true" \
+  -H "Authorization: Bearer $TOKEN" -o resume.pdf
 ```
 
 ### Job offers
@@ -116,11 +116,11 @@ Omitting `min_score` uses `MIN_RESUME_SCORE`. A cache request must not invoke th
 ### Cover letter and adapted resume
 
 ```bash
-curl "$BASE/cover-letter?job_offer_id=<uuid>&user_prompt=concise" \
+curl "$BASE/cover_letter?job_offer_id=<uuid>&user_prompt=concise" \
   -H "Authorization: Bearer $TOKEN" -o cover-letter-response.multipart
-curl "$BASE/resumes/$EMAIL/job-offer/<uuid>" \
+curl "$BASE/resumes/$EMAIL/job_offer/<uuid>" \
   -H "Authorization: Bearer $TOKEN" -o adapted-resume-response.multipart
-curl "$BASE/resumes/$EMAIL/job-offer/<uuid>?prompt=emphasize%20Python" \
+curl "$BASE/resumes/$EMAIL/job_offer/<uuid>?user_prompt=emphasize%20Python&format=pdf" \
   -H "Authorization: Bearer $TOKEN" -o adapted-resume-response.multipart
 ```
 
@@ -131,4 +131,4 @@ These commands save the multipart response body. Extract the `file` part to obta
 - Unit and integration tests pass.
 - Protected routes enforce JWT authentication and ownership.
 - Resume conflict/format/resource errors and job query validation match the spec.
-- `GET /api/v1/openapi` returns the document matching `contracts/openapi.yaml`.
+- `GET /openapi` returns the document matching `contracts/openapi.yaml`.
