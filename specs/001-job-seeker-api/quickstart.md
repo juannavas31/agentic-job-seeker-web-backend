@@ -1,6 +1,6 @@
 # Phase 1 — Quickstart and Validation
 
-**Feature**: `001-job-seeker-api` | **Date**: 2026-11-22
+**Feature**: `001-job-seeker-api` | **Date**: 2026-12-01
 
 ## Prerequisites
 
@@ -8,6 +8,8 @@
 - MongoDB
 - Keycloak realm configured for this API
 - LibreOffice (`soffice`) available for DOCX-to-PDF conversion
+- Pandoc available for Markdown/DOCX conversion
+- RapidAPI access for LinkedIn Jobs Search, Glassdoor Real-Time, and Infojobs
 - LangGraph agent server reachable at `LANGGRAPH_URL`
 - Docker for Testcontainers integration tests
 
@@ -24,13 +26,15 @@ Configure `.env` with local service endpoints and non-production credentials. Do
 |---|---|---|
 | `KEYCLOAK_URL` | `http://localhost:8080` | Keycloak base URL |
 | `REALM` | `my-company` | Realm name |
-| `EXPECTED_ISSUER` | `{KEYCLOAK_URL}/realms/{REALM}` | Expected JWT issuer |
-| `JWKS_URL` | `{EXPECTED_ISSUER}/protocol/openid-connect/certs` | Public key endpoint |
+| `ISSUER` | `{KEYCLOAK_URL}/realms/{REALM}` | Expected JWT issuer |
+| `JWKS_URL` | `{ISSUER}/protocol/openid-connect/certs` | Public key endpoint |
+| `KEYCLOAK_AUDIENCE` | `your-api-audience` | Expected JWT audience |
 | `MONGODB_URL` | `mongodb://localhost:27017` | MongoDB connection |
 | `MONGODB_DB` | `job_seeker` | Database name |
 | `STORAGE_ROOT` | `resumes` | Local file root |
 | `LANGGRAPH_URL` | `http://localhost:2024` | LangGraph server |
 | `LANGGRAPH_ASSISTANT_ID` | `job_seeker` | Assistant/graph id |
+| `RAPIDAPI_KEY` | `<your-key>` | RapidAPI credential; keep it secret |
 | `MIN_RESUME_SCORE` | `0.5` | Default minimum job-offer score |
 
 ## Run
@@ -54,7 +58,7 @@ uv run pytest src/tests/unit
 uv run pytest src/tests/integration
 ```
 
-Integration tests require Docker; Testcontainers starts a temporary MongoDB instance. Keycloak and LangGraph are mocked at their HTTP/client boundaries.
+Integration tests require Docker; Testcontainers starts a temporary MongoDB instance. Keycloak, RapidAPI, and LangGraph are mocked at their HTTP/client boundaries.
 
 ## Validation flows
 
@@ -83,12 +87,16 @@ curl -X PATCH "$BASE/profile" -H "Authorization: Bearer $TOKEN" \
 
 ```bash
 curl -X POST "$BASE/resumes" -H "Authorization: Bearer $TOKEN" \
-  -F "file=@resume.pdf"
+  -F "resume=@resume.pdf"
 # A second initial upload returns 409.
 curl -X PUT "$BASE/resumes" -H "Authorization: Bearer $TOKEN" \
-  -F "file=@resume_v2.md"
+  -F "resume=@resume_v2.md"
 curl "$BASE/resumes/$EMAIL?format=pdf&download=true" \
   -H "Authorization: Bearer $TOKEN" -o resume.pdf
+# Metadata only.
+curl "$BASE/resumes/$EMAIL?download=false" \
+  -H "Authorization: Bearer $TOKEN"
+# Supplying format with download=false returns 400.
 ```
 
 ### Job offers
@@ -111,20 +119,20 @@ curl --get "$BASE/job-offers" \
   --data-urlencode "use_cache=true"
 ```
 
-Omitting `min_score` uses `MIN_RESUME_SCORE`. A cache request must not invoke the agent.
+Omitting `min_score` uses `MIN_RESUME_SCORE`; offers scoring equal to the threshold are included. `role_search_string` and `location` are required but have no additional format validation. A fresh request fetches and consolidates listings from all three RapidAPI providers before LangGraph evaluation. A cache request must not invoke RapidAPI or the agent. Offer descriptions are ZIP-compressed and base64-encoded in the JSON response.
 
 ### Cover letter and adapted resume
 
 ```bash
-curl "$BASE/cover_letter?job_offer_id=<uuid>&user_prompt=concise" \
-  -H "Authorization: Bearer $TOKEN" -o cover-letter-response.multipart
-curl "$BASE/resumes/$EMAIL/job_offer/<uuid>" \
-  -H "Authorization: Bearer $TOKEN" -o adapted-resume-response.multipart
-curl "$BASE/resumes/$EMAIL/job_offer/<uuid>?user_prompt=emphasize%20Python&format=pdf" \
-  -H "Authorization: Bearer $TOKEN" -o adapted-resume-response.multipart
+curl "$BASE/cover-letter/<uuid>?user_prompt=concise" \
+  -H "Authorization: Bearer $TOKEN" -o cover-letter.txt
+curl "$BASE/resumes/$EMAIL/job-offer/<uuid>" \
+  -H "Authorization: Bearer $TOKEN" -o adapted-resume.pdf
+curl "$BASE/resumes/$EMAIL/job-offer/<uuid>?user_prompt=emphasize%20Python&format=pdf" \
+  -H "Authorization: Bearer $TOKEN" -o adapted-resume.pdf
 ```
 
-These commands save the multipart response body. Extract the `file` part to obtain the PDF or plain-text document.
+File responses contain the raw document bytes and use the matching media type.
 
 ## Definition of done
 

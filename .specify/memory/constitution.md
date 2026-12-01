@@ -10,7 +10,7 @@ User authentication is based on Keycloak, which acts as the issuer of JWTs used 
 
 ### II. RESTful External APIs
 
-The product MUST use only external APIs that are compliant with the RESTful principles. Before adopting an API, verify that it is well documented and offers an OpenAPI documentation.
+The product MUST use only external APIs that are compliant with the RESTful principles.
 
 ### III. SOLID Architectural Principles and Separation of Concerns
 

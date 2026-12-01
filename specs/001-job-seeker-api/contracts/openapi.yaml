@@ -5,7 +5,10 @@ info:
   description: >-
     Versioned REST API for profiles, resumes, qualified job offers, cover
     letters, and adapted resumes. Business endpoints require a Keycloak Bearer
-    JWT. JSON responses use SUCCESS/FAILURE status envelopes.
+    JWT. LinkedIn, Glassdoor, and Infojobs listings are sourced through
+    RapidAPI; LangGraph evaluates offers and generates documents.
+    JSON responses use SUCCESS/FAILURE status envelopes. JWT validation includes
+    the configured issuer and audience.
 servers:
   - url: /api/v1
 tags:
@@ -111,8 +114,6 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
         "503":
@@ -139,21 +140,21 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
         "503":
           $ref: "#/components/responses/Unavailable"
 
-  /resumes/{user-email}:
+  /resumes/{email}:
     get:
       tags: [resumes]
       summary: Download or inspect the user's own resume
       security:
         - bearerAuth: []
       parameters:
-        - $ref: "#/components/parameters/UserEmail"
+        - $ref: "#/components/parameters/ResumeUserEmail"
         - name: format
           in: query
           required: false
@@ -161,6 +162,7 @@ paths:
             type: string
             enum: [pdf, docx, md]
             default: pdf
+          description: Selects the download format; explicitly supplying it with download=false is invalid.
         - name: download
           in: query
           required: false
@@ -169,11 +171,30 @@ paths:
             default: true
       responses:
         "200":
-          description: Resume file
-          content:
-            multipart/form-data:
+          description: Resume file when downloading, or metadata when download=false.
+          headers:
+            Last-Modified:
+              description: HTTP-date corresponding to the resume last-updated timestamp for file downloads.
               schema:
-                $ref: "#/components/schemas/PdfFileResponse"
+                type: string
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+            application/vnd.openxmlformats-officedocument.wordprocessingml.document:
+              schema:
+                type: string
+                format: binary
+            text/markdown:
+              schema:
+                type: string
+                format: binary
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResumeMetadata"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -185,14 +206,14 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
 
-  /resumes/{user-email}/job_offer/{job_offer_id}:
+  /resumes/{user-email}/job-offer/{job_offer_id}:
     get:
       tags: [resumes]
       summary: Download or regenerate an adapted resume
       security:
         - bearerAuth: []
       parameters:
-        - $ref: "#/components/parameters/UserEmail"
+        - $ref: "#/components/parameters/AdaptedResumeUserEmail"
         - $ref: "#/components/parameters/JobOfferIdPath"
         - name: user_prompt
           in: query
@@ -209,11 +230,20 @@ paths:
             default: pdf
       responses:
         "200":
-          description: Adapted resume PDF
+          description: Adapted resume in the requested format
           content:
-            multipart/form-data:
+            application/pdf:
               schema:
-                $ref: "#/components/schemas/PdfFileResponse"
+                type: string
+                format: binary
+            application/vnd.openxmlformats-officedocument.wordprocessingml.document:
+              schema:
+                type: string
+                format: binary
+            text/markdown:
+              schema:
+                type: string
+                format: binary
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -230,7 +260,7 @@ paths:
   /job-offers:
     get:
       tags: [job-offers]
-      summary: Get qualified offers from the agent or cache
+      summary: Get qualified offers from RapidAPI and LangGraph or the cache
       security:
         - bearerAuth: []
       parameters:
@@ -239,14 +269,13 @@ paths:
           required: true
           schema:
             type: string
-            pattern: "^[A-Za-z][A-Za-z ]*$"
-          description: Alphabetic role search text; digits are not accepted.
+          description: Required search text; no additional format validation is applied.
         - name: location
           in: query
           required: true
           schema:
             type: string
-          description: Free-text location filter.
+          description: Required location text; no additional format validation is applied.
         - name: time_range
           in: query
           required: true
@@ -268,10 +297,10 @@ paths:
           schema:
             type: boolean
             default: false
-          description: When true, use cached results without invoking the agent.
+          description: When true, use cached results without invoking RapidAPI or LangGraph.
       responses:
         "200":
-          description: Matching offers; an empty list is a successful response.
+          description: Matching qualified offers; an empty list is a successful response.
           content:
             application/json:
               schema:
@@ -289,14 +318,14 @@ paths:
         "503":
           $ref: "#/components/responses/Unavailable"
 
-  /cover_letter:
+  /cover-letter/{job_offer_id}:
     get:
       tags: [cover-letters]
       summary: Generate a cover letter for a job offer
       security:
         - bearerAuth: []
       parameters:
-        - $ref: "#/components/parameters/JobOfferIdQuery"
+        - $ref: "#/components/parameters/JobOfferIdPath"
         - name: user_prompt
           in: query
           required: false
@@ -307,13 +336,16 @@ paths:
         "200":
           description: Plain-text cover-letter file
           content:
-            multipart/form-data:
+            text/plain:
               schema:
-                $ref: "#/components/schemas/TextFileResponse"
+                type: string
+                format: binary
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
         "500":
@@ -327,9 +359,17 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: Keycloak-issued JWT validated against realm JWKS.
+      description: Keycloak-issued JWT validated against realm JWKS, configured issuer, and configured audience.
   parameters:
-    UserEmail:
+    ResumeUserEmail:
+      name: email
+      in: path
+      required: true
+      schema:
+        type: string
+        format: email
+      description: Must match the email claim in the authenticated JWT.
+    AdaptedResumeUserEmail:
       name: user-email
       in: path
       required: true
@@ -344,13 +384,6 @@ components:
       schema:
         type: string
         format: uuid
-    JobOfferIdQuery:
-      name: job_offer_id
-      in: query
-      required: true
-      schema:
-        type: string
-        format: uuid
   responses:
     BadRequest:
       description: Invalid request data or query parameter.
@@ -359,7 +392,7 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
     Unauthorized:
-      description: Missing, expired, malformed, or invalid JWT.
+      description: Missing, expired, malformed, invalid, wrong-issuer, or wrong-audience JWT.
       content:
         application/json:
           schema:
@@ -383,13 +416,13 @@ components:
           schema:
             $ref: "#/components/schemas/Error"
     InternalError:
-      description: MongoDB metadata and local file state are inconsistent.
+      description: MongoDB persistence failure or metadata and local file state are inconsistent.
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
     Unavailable:
-      description: Keycloak or LangGraph is unavailable.
+      description: Keycloak, a RapidAPI provider, or LangGraph is unavailable.
       content:
         application/json:
           schema:
@@ -451,34 +484,21 @@ components:
           $ref: "#/components/schemas/Profile"
     ResumeUpload:
       type: object
-      required: [file]
+      required: [resume]
       properties:
-        file:
+        resume:
           type: string
           format: binary
           description: Non-empty .pdf, .docx, or .md file.
-    PdfFileResponse:
+    ResumeMetadata:
       type: object
-      required: [status, file]
+      required: [resume_name, last_updated]
       properties:
-        status:
+        resume_name:
           type: string
-          const: SUCCESS
-        file:
+        last_updated:
           type: string
-          format: binary
-          description: application/pdf content.
-    TextFileResponse:
-      type: object
-      required: [status, file]
-      properties:
-        status:
-          type: string
-          const: SUCCESS
-        file:
-          type: string
-          format: binary
-          description: text/plain content.
+          format: date-time
     JobOffersEnvelope:
       type: object
       required: [status, job_offers]
@@ -494,36 +514,47 @@ components:
       type: object
       required:
         - job_offer_id
-        - job_title
+        - role_title
         - company
-        - date
-        - job_description
-        - salaries_range
+        - location
+        - presence
+        - published_date
+        - description
         - employees
+        - salary_range
         - score
         - adapted_resume
       properties:
         job_offer_id:
           type: string
           format: uuid
-        job_title:
+        role_title:
           type: string
         company:
           type: string
-        date:
+        location:
           type: string
-        job_description:
+        presence:
           type: string
-        salaries_range:
+          enum: [on-site, hybrid, remote, unknown]
+        published_date:
           type: string
+          format: date
+          description: UTC publication date, date only.
+        description:
+          type: string
+          format: byte
+          description: Base64-encoded ZIP archive containing the full job description.
         employees:
           type: integer
           minimum: 0
+        salary_range:
+          type: string
         score:
           type: number
           minimum: 0
           maximum: 1
         adapted_resume:
           type: string
-          format: uri
-          description: URL to download the adapted PDF.
+          format: uri-reference
+          description: Direct route URL, `/api/v1/resumes/{user-email}/job-offer/{job_offer_id}?format=pdf`.
