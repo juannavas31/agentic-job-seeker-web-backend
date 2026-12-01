@@ -16,9 +16,9 @@
 
 ## Phase 2: Foundational Infrastructure
 
-- [ ] T008 Initialize MongoDB/Beanie at application startup and register the `profile`, `resumes`, and `jobs` documents in `src/app/db/mongo.py`.
-- [ ] T009 [P] Implement Beanie `Profile`, `Resume`, and `Job` models using the fields and optional below-threshold offer fields in `data-model.md`.
-- [ ] T010 [P] Implement common Pydantic success and error schemas in `src/app/schemas/common.py`.
+- [x] T008 Initialize MongoDB/Beanie at application startup and register the `profile`, `resumes`, and `jobs` documents in `src/app/db/mongo.py`.
+- [x] T009 [P] Implement Beanie `Profile`, `Resume`, and `Job` models using the fields and optional below-threshold offer fields in `data-model.md`.
+- [x] T010 [P] Implement common Pydantic success and error schemas in `src/app/schemas/common.py`.
 - [ ] T011 Implement a shared Keycloak bearer-token dependency in `src/app/api/deps.py`.
 - [ ] T012 Implement JWKS retrieval/caching and JWT signature, expiration, issuer, and audience validation in `src/app/core/security.py`.
 - [ ] T013 Implement typed user claims and ownership checks for JWT `sub`/email against submitted and path identities.
