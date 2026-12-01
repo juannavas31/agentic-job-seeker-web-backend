@@ -35,6 +35,13 @@ class Settings(BaseSettings):
             return None
         return value
 
+    @field_validator("keycloak_audience")
+    @classmethod
+    def validate_audience(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("KEYCLOAK_AUDIENCE must not be blank")
+        return value
+
     @model_validator(mode="after")
     def derive_keycloak_urls(self) -> Self:
         realm = self.realm.strip()

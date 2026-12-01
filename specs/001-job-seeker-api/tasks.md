@@ -19,16 +19,16 @@
 - [x] T008 Initialize MongoDB/Beanie at application startup and register the `profile`, `resumes`, and `jobs` documents in `src/app/db/mongo.py`.
 - [x] T009 [P] Implement Beanie `Profile`, `Resume`, and `Job` models using the fields and optional below-threshold offer fields in `data-model.md`.
 - [x] T010 [P] Implement common Pydantic success and error schemas in `src/app/schemas/common.py`.
-- [ ] T011 Implement a shared Keycloak bearer-token dependency in `src/app/api/deps.py`.
-- [ ] T012 Implement JWKS retrieval/caching and JWT signature, expiration, issuer, and audience validation in `src/app/core/security.py`.
-- [ ] T013 Implement typed user claims and ownership checks for JWT `sub`/email against submitted and path identities.
-- [ ] T014 Implement safe `Local_File` read, write, rename, and delete operations under the configured storage root in `src/app/services/local_file.py`.
-- [ ] T015 Implement PDF, DOCX, and Markdown conversion paths so each supported upload can be made available in all three formats in `src/app/services/converters.py`.
-- [ ] T016 Implement `get_time_stamp(time_range)` and `^\d{2}[DH]$` validation in `src/app/services/time_utils.py`.
+- [x] T011 Implement a shared Keycloak bearer-token dependency in `src/app/api/deps.py`.
+- [x] T012 Implement JWKS retrieval/caching and JWT signature, expiration, issuer, and audience validation in `src/app/core/security.py`.
+- [x] T013 Implement typed user claims and ownership checks for JWT `sub`/email against submitted and path identities.
+- [x] T014 Implement safe `Local_File` read, write, rename, and delete operations under the configured storage root in `src/app/services/local_file.py`.
+- [x] T015 Implement PDF, DOCX, and Markdown conversion paths so each supported upload can be made available in all three formats in `src/app/services/converters.py`.
+- [x] T016 Implement `get_time_stamp(time_range)` and `^\d{2}[DH]$` validation in `src/app/services/time_utils.py`.
 - [ ] T017 Verify that Keycloak JWKS, LangGraph, and each RapidAPI provider use RESTful APIs as required by the constitution, including confirming Infojobs endpoint behavior and the LangGraph transport; only after the gate passes, implement `Rapid_API_Finder.get_linkedIn_jobs`, `get_glassdoor_jobs`, `get_infojobs_jobs`, and `consolidate_jobs` in `src/app/services/rapid_api_finder.py`, following `rapidAPI.md`.
 - [ ] T018 Implement isolated LangGraph client operations for offer evaluation and adapted-resume/cover-letter generation in `src/app/services/agent_client.py`.
-- [ ] T019 [P] Add unit tests for settings, logging, authentication failures, ownership checks, and common error responses.
-- [ ] T020 [P] Add unit tests for safe filesystem operations, all resume conversion paths, and time-range calculations.
+- [x] T019 [P] Add unit tests for settings, logging, authentication failures, ownership checks, and common error responses.
+- [x] T020 [P] Add unit tests for safe filesystem operations, all resume conversion paths, and time-range calculations.
 - [ ] T021 [P] Add unit tests for RapidAPI request normalization, provider failures, and cross-provider duplicate consolidation.
 - [ ] T022 Add Testcontainers MongoDB fixtures and mocked Keycloak, RapidAPI, and LangGraph fixtures for integration tests.
 

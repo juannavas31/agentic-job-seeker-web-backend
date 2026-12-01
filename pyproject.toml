@@ -6,11 +6,17 @@ dependencies = [
     "beanie>=2.0",
     "fastapi>=0.165.0",
     "httpx>=0.29.0",
+    "markdown>=3.11.4",
+    "pdf2docx>=0.5.13",
     "pydantic-settings>=2.16.3",
     "pymongo>=4.13",
+    "pymupdf4llm>=2.2",
+    "pypandoc-binary>=1.17",
     "python-dotenv>=1.2.4",
+    "python-jose[cryptography]>=3.5",
     "python-multipart>=0.0.34",
     "uvicorn[standard]>=0.55.0",
+    "weasyprint>=70.0",
 ]
 
 [dependency-groups]
