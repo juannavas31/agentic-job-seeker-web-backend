@@ -30,7 +30,8 @@
 - [x] T019 [P] Add unit tests for settings, logging, authentication failures, ownership checks, and common error responses.
 - [x] T020 [P] Add unit tests for safe filesystem operations, all resume conversion paths, and time-range calculations.
 - [ ] T021 [P] Add unit tests for RapidAPI request normalization, provider failures, and cross-provider duplicate consolidation.
-- [ ] T022 Add Testcontainers MongoDB fixtures and mocked Keycloak, RapidAPI, and LangGraph fixtures for integration tests.
+- [x] T022.0 Add Testcontainers MongoDB fixtures and mocked Keycloak for integration tests.
+- [ ] T022.1 Add mocked RapidAPI, and LangGraph fixtures for integration tests.
 
 **Checkpoint**: Application setup, persistence, authentication, file conversion, provider, agent, and test boundaries are available for user-story implementation.
 
