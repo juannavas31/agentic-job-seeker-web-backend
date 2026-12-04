@@ -1,5 +1,4 @@
-import asyncio
-import concurrent.futures
+import os
 import re
 from pathlib import Path
 
@@ -40,31 +39,16 @@ class Local_File:
             self.user_directory(email) / self.sanitize_name(file_name),
         )
 
-    def write(self, path: str | Path, content: bytes | bytearray | memoryview | object) -> Path:
+    def write(self, path: str | Path, content: bytes) -> Path:
         target = self.resolve_path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        if isinstance(content, (bytes, bytearray, memoryview)):
-            data = bytes(content)
-        else:
-            reader = getattr(content, "read", None)
-            if not callable(reader):
-                raise TypeError("Content must be bytes or provide a read() method")
-            read_result = reader()
-            if hasattr(read_result, "__await__"):
-                try:
-                    asyncio.get_running_loop()
-                except RuntimeError:
-                    data = asyncio.run(read_result)
-                else:
-                    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                        data = pool.submit(asyncio.run, read_result).result()
-            else:
-                data = read_result
-            if not isinstance(data, (bytes, bytearray, memoryview)):
-                raise TypeError("read() must return bytes")
-            data = bytes(data)
-
-        target.write_bytes(data)
+        output = target.open("xb")
+        try:
+            with output:
+                output.write(content)
+        except Exception:
+            target.unlink(missing_ok=True)
+            raise
         return target
 
     def read(self, path: str | Path) -> bytes:
@@ -81,7 +65,12 @@ class Local_File:
             raise FileNotFoundError(source_path)
 
         destination_path.parent.mkdir(parents=True, exist_ok=True)
-        source_path.rename(destination_path)
+        os.link(source_path, destination_path, follow_symlinks=False)
+        try:
+            source_path.unlink()
+        except Exception:
+            destination_path.unlink(missing_ok=True)
+            raise
         return destination_path
 
     def delete(self, path: str | Path) -> None:

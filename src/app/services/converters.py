@@ -227,6 +227,7 @@ class Docx_Converter(_Converter):
                 to="markdown",
                 format="docx",
                 outputfile=target,
+                sandbox=True,
             )
 
         return self._run(
@@ -261,7 +262,7 @@ class MD_Converter(_Converter):
                 extensions=["fenced_code", "tables"],
             )
 
-            def deny_external_resources(url: str) -> dict[str, str]:
+            def deny_external_resources(*_: str) -> dict[str, str]:
                 raise ValueError("External resources are disabled during conversion")
 
             HTML(
@@ -297,6 +298,7 @@ class MD_Converter(_Converter):
                 to="docx",
                 format="markdown",
                 outputfile=target,
+                sandbox=True,
             )
 
         return self._run(

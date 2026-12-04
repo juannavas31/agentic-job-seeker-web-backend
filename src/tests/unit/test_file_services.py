@@ -64,6 +64,16 @@ def test_local_file_rename_does_not_replace_an_existing_destination(
     assert storage.read(destination) == b"destination"
 
 
+def test_local_file_write_does_not_replace_existing_content(tmp_path: Path) -> None:
+    storage = Local_File(tmp_path / "storage")
+    path = storage.write("resume.md", b"existing content")
+
+    with pytest.raises(FileExistsError):
+        storage.write(path, b"replacement content")
+
+    assert storage.read(path) == b"existing content"
+
+
 @pytest.mark.parametrize(
     ("source_format", "expected_methods"),
     [
@@ -137,11 +147,7 @@ def test_conversion_pipeline_removes_partial_outputs_on_failure(
         assert output_path is not None
         return converter.file_store.write(output_path, b"converted")
 
-    def fail_markdown(
-        _: PDF_Converter,
-        __: Path,
-        output_path: Path | None = None,
-    ) -> Path:
+    def fail_markdown(*_: object) -> Path:
         raise ConversionError("conversion failed")
 
     monkeypatch.setattr(PDF_Converter, "to_docx", create_docx)
